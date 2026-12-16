@@ -363,7 +363,7 @@ assert.equal((await ann.call(`player?name=${ben.name}`)).player.online, true);
 step('blocked players cannot invite, join or be matched with you');
 
 // --- the admin pages are only for admins, and nobody here is one
-for (const page of ['overview', 'activity', 'players', `player?name=${ann.name}`, 'nothing']) {
+for (const page of ['overview', 'activity', 'players', `matches?name=${ann.name}`, `player?name=${ann.name}`, 'nothing']) {
   assert.deepEqual(await ben.call(`admin/${page}`), { status: 404, error: 'Not found.' });
   assert.equal((await new Player('stranger').call(`admin/${page}`)).status, 401);
 }

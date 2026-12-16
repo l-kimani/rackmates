@@ -131,6 +131,14 @@ export const MIGRATIONS = [
     CREATE INDEX activity_by_device ON activity (device_id);
     CREATE INDEX activity_by_time ON activity (at);
   `),
+
+  // 7. Screen time, by the hour so that it can be added up into days in any time zone
+  (sql) => sql.exec(`
+    CREATE TABLE screen_time (
+      user_id INTEGER NOT NULL, hour INTEGER NOT NULL, seconds INTEGER NOT NULL, playing INTEGER NOT NULL, PRIMARY KEY (user_id, hour)
+    ) WITHOUT ROWID;
+    CREATE INDEX screen_time_by_hour ON screen_time (hour);
+  `),
 ];
 
 /** Bring a database up to date and return its new version. */

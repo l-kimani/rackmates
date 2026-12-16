@@ -54,8 +54,9 @@ common things. This is what each file is for:
 | `public/shared/badges.js`, `src/badges.js` | What each badge is called, and the rules for earning it |
 | `public/js/motion.js`, `public/js/sound.js` | Movement and sounds. Movement is off for anyone who asks their device for less of it |
 | `src/room.js` | One per game: the board, the bag and the turn clock |
-| `src/visitor.js`, `src/activity.js` | Where visitors come from, and keeping track of devices and visits for 90 days |
+| `src/visitor.js`, `src/activity.js` | Where visitors come from, and keeping track of devices, visits and screen time for 90 days |
 | `src/admin.js`, `public/js/admin.js`, `public/js/daily-chart.js` | The admin pages |
+| `public/js/screen-time.js` | Counts how long the site is really being looked at |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |
 | `src/dictionary.js`, `src/new-words.js` | Looking words up, and keeping track of refused ones |
 | `public/js/app.js` | Every page except the game: home, sign in, leaderboard, profiles and privacy |

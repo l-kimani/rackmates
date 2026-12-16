@@ -5,7 +5,7 @@
 import { avatar } from './avatar.js';
 import { ratingChart } from './chart.js';
 import { dailyChart, dayName } from './daily-chart.js';
-import { h, plural, toast } from './dom.js';
+import { h, plural, ratingChange, toast } from './dom.js';
 import { api } from './net.js';
 import { KEEP_ACTIVITY_DAYS, clockFor } from '../shared/options.js';
 
@@ -35,8 +35,16 @@ function moment(at) {
 }
 function lasted(ms) {
   const minutes = Math.round(ms / 60_000);
-  return minutes < 1 ? 'under a minute' : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes < 1) return 'under a minute';
+  if (minutes < 60) return `${minutes} min`;
+  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : plural(Math.round(minutes / 1440), 'day');
 }
+/** Screen time is always in hours and minutes, because nobody looks at a screen for "2 days". */
+function screenTime(seconds) {
+  const minutes = Math.round(seconds / 60);
+  return seconds && !minutes ? 'under a minute' : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+const sum = (list) => list.reduce((a, b) => a + b, 0);
 
 // ---------------------------------------------------------------- shared pieces
 
@@ -68,6 +76,47 @@ function growing(list, draw, { items, more }, fetchMore) {
   return button;
 }
 
+/** A chart of screen time, in hours once there is enough of it. */
+function screenChart(since, days) {
+  const [size, name] = Math.max(...days) >= 7200 ? [3600, 'hours'] : [60, 'minutes'];
+  return dailyChart(`Time on screen (${name})`, since, days.map((s) => s / size), (n) => screenTime(Math.round(n * size)));
+}
+
+const RESULTS = { '': 'All results', win: 'Won', loss: 'Lost', tie: 'Tied', playing: 'In progress' };
+
+/** A player's games and how each one went. `first` is the first page, already loaded. */
+function matchesCard(name, first) {
+  const body = h('div.stack');
+  const result = h('select', { 'aria-label': 'Result', onchange: load }, Object.entries(RESULTS).map(([value, text]) => h('option', { value }, text)));
+  const get = (before) => api(query('matches', { name, result: result.value, ...(before && { before }) }));
+  const row = (m) => {
+    const practice = m.others.some((o) => o.computer);
+    // Anyone who drops out is last whatever their score, so a loss with the top score can only mean that
+    const dropped = m.outcome === 'loss' && m.others.length > 0 && m.others.every((o) => o.score < m.score);
+    return h('tr', h('td', moment(m.at)),
+      h('th', { scope: 'row' }, h(`span.outcome.${m.outcome ?? 'playing'}`, m.finishedAt ? RESULTS[m.outcome] : RESULTS.playing),
+        dropped && h('span.muted', { title: 'Left the game or ran out of time' }, ' (dropped out)')),
+      h('td.num', m.score ?? '–'),
+      h('td', m.others.length ? m.others.map((o, k) => [k > 0 && ', ', o.computer ? o.name : link(`/admin/player/${o.name}`, o.name), m.finishedAt && ` (${o.score})`]) : 'Nobody'),
+      h('td', KINDS[m.kind] ?? m.kind), h('td', clockFor(m.pace)?.label ?? ''), h('td', m.finishedAt ? lasted(m.finishedAt - m.startedAt) : '–'),
+      h('td.num', ratingChange(m.ratingChange) ?? h('span.muted', !m.finishedAt ? '–' : practice ? 'Practice' : 'Not rated')));
+  };
+  function show(page) {
+    const rows = table('Matches', [['When'], ['Result'], ['Score', 'num'], ['Against'], ['Kind'], ['Clock'], ['Lasted'], ['Rating', 'num']], []);
+    const button = growing(rows.querySelector('tbody'), row, page, (last) => get(last.at));
+    body.replaceChildren(...(page.items.length ? [rows, button] : [h('p.muted', result.value ? 'No matches with that result.' : 'No matches yet.')]));
+  }
+  async function load() {
+    const wanted = result.value;
+    try {
+      const page = await get();
+      if (wanted === result.value) show(page);
+    } catch (error) { if (wanted === result.value) body.replaceChildren(h('p.problem', error.message)); }
+  }
+  show(first);
+  return h('section.card', h('div.row', h('h2', 'Matches'), h('span.grow'), h('div.find', result)), body);
+}
+
 /** Sign-ins, visits and games, newest first. Names are left out on a player's own page. */
 function activityCard(first, name) {
   const list = h('ul.activity');
@@ -89,7 +138,7 @@ function activityCard(first, name) {
     h('div.grow', h('div', say[i.what]?.(i) ?? i.what), h('div.muted', about(i))), moment(i.at));
   const button = growing(list, draw, first, (last) => api(query('activity', { before: last.at, ...(name && { name }) })));
   return h('section.card', h('h2', 'Activity'), first.items.length ? list : h('p.muted', 'Nothing yet.'), button,
-    h('p.muted', `Visits, sign-ins and addresses are deleted after ${KEEP_ACTIVITY_DAYS} days.`));
+    h('p.muted', `Visits, sign-ins, screen time and addresses are deleted after ${KEEP_ACTIVITY_DAYS} days.`));
 }
 
 // ---------------------------------------------------------------- pages
@@ -124,14 +173,15 @@ function frontPage(page, reload) {
         [totals.month, 'active in 30 days'], [totals.joined, 'joined in 7 days'], [playing, 'games in progress'], [totals.finished, 'games finished in 7 days']]),
       online.length > 0 && h('div.online', h('h2', 'Online now'), h('ul', online.map((p) => h('li', who(p)))))),
     h('section.card', h('h2', 'Last 30 days'),
-      h('div.trio',
+      h('div.charts',
         dailyChart('Active players', days.since, days.active, players),
         dailyChart('New players', days.since, days.joined, players),
-        dailyChart('Games finished', days.since, days.finished, games)),
+        dailyChart('Games finished', days.since, days.finished, games),
+        screenChart(days.since, days.screen)),
       page.trackedSince > days.since && h('p.muted', `Activity has been recorded since ${dayName(page.trackedSince)}, so earlier days show no active players.`),
       h('details', h('summary', 'Show as a table'), table('Each of the last 30 days',
-        [['Day'], ['Active players', 'num'], ['New players', 'num'], ['Games finished', 'num']],
-        days.active.map((n, i) => h('tr', h('td', dayName(days.since + i * DAY + DAY / 2)), [n, days.joined[i], days.finished[i]].map((v) => h('td.num', v)))).reverse()))),
+        [['Day'], ['Active players', 'num'], ['New players', 'num'], ['Games finished', 'num'], ['Time on screen', 'num']],
+        days.active.map((n, i) => h('tr', h('td', dayName(days.since + i * DAY + DAY / 2)), [n, days.joined[i], days.finished[i], screenTime(days.screen[i])].map((v) => h('td.num', v)))).reverse()))),
     playersCard(),
     h('section.card', h('h2', 'Where and how people play'), h('p.muted', 'Devices used in the last 30 days.'),
       h('div.shares',
@@ -151,7 +201,7 @@ function shares(title, list, say = (name) => name ?? 'Unknown') {
   })) : h('p.muted', 'Nothing yet.'));
 }
 
-const ORDERS = { seen: 'Last seen', joined: 'Newest', rating: 'Rating', games: 'Most games' };
+const ORDERS = { seen: 'Last seen', joined: 'Newest', rating: 'Rating', games: 'Most games', time: 'Most time' };
 
 /** Everyone, with a search box. Typing waits a moment before asking, and only the latest answer is shown. */
 function playersCard() {
@@ -161,7 +211,7 @@ function playersCard() {
   const row = (p) => h('tr', h('th', { scope: 'row' }, who(p)),
     h('td', p.online ? h('span.yours', 'Online') : p.lastSeen ? moment(p.lastSeen) : h('span.muted', 'Not yet')),
     h('td', p.lastSeen ? place(p) : '–'), h('td', p.lastSeen ? deviceName(p) : '–'),
-    h('td.num', p.played), h('td.num', p.games ? p.rating : '–'), h('td', dayName(p.joined)));
+    h('td.num', screenTime(p.screen)), h('td.num', p.played), h('td.num', p.games ? p.rating : '–'), h('td', dayName(p.joined)));
   let asked = 0;
   async function load(wait = 0) {
     const mine = ++asked;
@@ -177,7 +227,7 @@ function playersCard() {
     try {
       const first = await get();
       if (mine !== asked) return;
-      const rows = table('Players', [['Player'], ['Last seen'], ['Place'], ['Device'], ['Games', 'num'], ['Rating', 'num'], ['Joined']], []);
+      const rows = table('Players', [['Player'], ['Last seen'], ['Place'], ['Device'], ['Time, 30 days', 'num'], ['Games', 'num'], ['Rating', 'num'], ['Joined']], []);
       const button = growing(rows.querySelector('tbody'), row, first, get);
       body.replaceChildren(...(first.items.length ? [rows, button] : [h('p.muted', 'No players match that.')]));
     } catch (error) { if (mine === asked) body.replaceChildren(h('p.problem', error.message)); }
@@ -187,7 +237,9 @@ function playersCard() {
 }
 
 function playerPage(page) {
-  const { player, kinds, devices, history, badges } = page;
+  const { player, kinds, devices, history, badges, screen } = page;
+  const total = (key) => sum(kinds.map((k) => k[key]));
+  const lost = total('games') - total('won') - total('tied');
   document.title = `${player.name} · Admin · Rackmates`;
   const share = (won, games) => (games ? `${Math.round((won / games) * 100)}%` : '–');
   return [
@@ -195,15 +247,21 @@ function playerPage(page) {
       h('div.row', link('/admin', '← Admin')),
       h('div.row', avatar(player, 'large'), h('div', h('h1', player.name), h('p.muted', page.online ? 'Online now' : devices.length ? ['Last seen ', moment(devices[0].last_at)] : 'Not seen yet',
         ' · Joined ', dayName(page.joined))), h('span.grow'), link(`/player/${player.name}`, 'Public profile')),
-      figures([[player.rating, player.rank ? `rating, #${player.rank} overall` : 'starting rating'], [player.games, 'rated games'], [share(player.wins, player.games), 'rated games won'],
-        [page.playing, 'games in progress'], [page.activeDays, 'days active of the last 30'], [badges.length, 'badges'],
-        [page.fans, 'players favourited them'], [page.blockedBy, 'players blocked them']])),
+      figures([[player.rating, player.rank ? `rating, #${player.rank} overall` : 'starting rating'], [total('games'), `matches finished, ${page.playing} in progress`],
+        [total('won'), total('tied') ? `won, ${total('tied')} tied` : 'won'], [lost, 'lost'],
+        [screenTime(screen.days.at(-1)), 'on screen today'], [screenTime(sum(screen.days.slice(-7))), 'on screen in 7 days'],
+        [screenTime(sum(screen.days)), 'on screen in 30 days'], [page.activeDays, 'days active of the last 30']]),
+      h('p.muted', `${plural(badges.length, 'badge')} · Favourited by ${plural(page.fans, 'player')} · Blocked by ${plural(page.blockedBy, 'player')}`)),
+    matchesCard(player.name, page.matches),
     h('section.card', h('h2', 'Progress'),
       history.length ? ratingChart(player.name, history) : h('p.muted', 'No rated games yet.'),
-      kinds.length > 0 && table('Finished games by kind', [['Finished games'], ['Played', 'num'], ['Won', 'num'], ['Win rate', 'num'], ['Average score', 'num'], ['Best score', 'num']],
-        kinds.map((k) => h('tr', h('th', { scope: 'row' }, KINDS[k.kind] ?? k.kind), h('td.num', k.games), h('td.num', k.won), h('td.num', share(k.won, k.games)),
+      kinds.length > 0 && table('Finished games by kind', [['Finished games'], ['Played', 'num'], ['Won', 'num'], ['Lost', 'num'], ['Tied', 'num'], ['Win rate', 'num'], ['Average score', 'num'], ['Best score', 'num']],
+        kinds.map((k) => h('tr', h('th', { scope: 'row' }, KINDS[k.kind] ?? k.kind), h('td.num', k.games), h('td.num', k.won), h('td.num', k.games - k.won - k.tied), h('td.num', k.tied), h('td.num', share(k.won, k.games)),
           h('td.num', k.average ?? '–'), h('td.num', k.best ?? '–')))),
       player.bestWord && h('p.muted', `Best word in a rated game: ${player.bestWord}, for ${player.bestWordScore}.`)),
+    h('section.card', h('h2', 'Screen time'),
+      screenChart(screen.since, screen.days),
+      h('p.muted', `${sum(screen.days) ? `${Math.round((screen.playing / sum(screen.days)) * 100)}% of it was in games. ` : ''}Counts only while Rackmates is showing and has been touched in the last five minutes.`)),
     h('section.card', h('h2', 'Devices'),
       devices.length ? h('ul.devices', devices.map(deviceRow)) : h('p.muted', 'None yet. Devices are listed from the player’s next visit.'),
       devices.length > 0 && h('p.muted', 'Places are worked out from the address, so they can be the wrong town, or anywhere at all for someone using a VPN.')),

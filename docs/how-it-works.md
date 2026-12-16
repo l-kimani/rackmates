@@ -105,6 +105,7 @@ Open on every page while you are signed in. It is also how the Hub knows you are
 |---|---|
 | `queue` `{ size }`, `unqueue` | `queued` `{ size, waiting }`, then `matched` `{ code }` or `queue-failed` `{ message }` |
 | `invite` `{ to, code }` | `invited` `{ to, ok }` to the sender, `invite` `{ from, code }` to the player invited |
+| `screen` `{ seconds, playing }` | Nothing. Time on screen since the last report, and how much of it was on a game's screen |
 | | `presence` `{ name, online }` for your favourites, `turn` `{ code, against }` in slow games |
 
 Both sockets answer `ping` with `pong`. Close codes of 4000 and up mean "don't reconnect": 4000 you left, 4401 not signed
@@ -133,8 +134,9 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | Admins only | |
 |---|---|
 | `GET admin/overview` | Totals, the last 30 days, places and devices, and the latest activity |
-| `GET admin/players?q=&order=&from=` | Everyone, a page at a time. `order` is `seen`, `joined`, `rating` or `games` |
-| `GET admin/player?name=` | One player's progress, devices and activity |
+| `GET admin/players?q=&order=&from=` | Everyone, a page at a time. `order` is `seen`, `joined`, `rating`, `games` or `time` |
+| `GET admin/player?name=` | One player's progress, matches, screen time, devices and activity |
+| `GET admin/matches?name=&result=&before=` | More of a player's matches. `result` is `win`, `loss`, `tie`, `playing` or left out |
 | `GET admin/activity?name=&before=` | More activity, from before a time. Leave out `name` for everyone's |
 
 ## What is stored, and for how long
@@ -150,6 +152,7 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `favourites`, `blocks`, `badges`, `push` | Favourite, block, badge earned, and device that gets alerts |
 | `devices` | Browser signed in to an account: its latest address, rough location, browser and system |
 | `activity` | Sign-up, sign-in, sign-out, visit or wrong password, with the address it came from |
+| `screen_time` | Player in an hour: seconds on screen, and seconds of that in games |
 | `throttle` | Limit being counted, such as sign-in tries |
 
 **A Room** stores its game object. It deletes itself 30 days after the game ends, or if the game never starts, after a day
@@ -157,7 +160,8 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 
 **The `WORDS` store** holds `refused:word` entries for 120 days, and `added:word` entries until they are removed.
 
-Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices` and `activity` are deleted after 90 days.
+Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices`, `activity` and `screen_time`
+are deleted after 90 days.
 
 The privacy page, `privacyView()` in `public/js/app.js`, tells players all this. Change it whenever you change what is kept.
 
@@ -172,7 +176,8 @@ The account has to exist first, because nobody can sign up with a name on the li
 up, put `ADMINS=yourname` in a file called `.dev.vars` and start `npm run dev` again. Git ignores that file.
 
 The Worker describes each visitor (`src/visitor.js`) and passes that to the Hub, which writes it down (`src/activity.js`).
-A visit lasts while the site is open, and coming back within 30 minutes carries it on. `src/admin.js` does the adding up.
+A visit lasts while the site is open, and coming back within 30 minutes carries it on. Screen time is stricter:
+`public/js/screen-time.js` counts only while the page is showing and has been touched in the last five minutes. `src/admin.js` does the adding up.
 The Hub checks for an admin on every request, and everyone else gets the same "Not found" as for a page that doesn't exist.
 
 ## The dictionary

@@ -130,7 +130,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; min-height: 32p
 .admin .record { grid-template-columns: repeat(4, 1fr); gap: 16px 12px; }
 @media (max-width: 720px) { .admin .record { grid-template-columns: repeat(2, 1fr); } .admin .find { width: 100%; } }
 .online { display: grid; gap: 8px; } .online ul { display: flex; flex-wrap: wrap; gap: 10px 20px; font-weight: 600; }
-.trio, .shares { display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+.charts, .shares { display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
 .shares { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .days { margin: 0; display: grid; gap: 4px; min-width: 0; } .days figcaption { font-weight: 600; font-size: 15px; }
 .plot.daily { height: 130px; }
@@ -145,6 +145,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; min-height: 32p
 .activity .warn > div > div:first-child { color: var(--bad); font-weight: 600; }
 .facts { margin: 6px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 16px; font-size: 15px; }
 .facts dt { color: var(--muted); font-size: 13px; } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.admin td .outcome, .admin th .outcome { white-space: nowrap; } .outcome.playing { color: var(--muted); }
 .privacy ul { list-style: disc; padding-left: 20px; display: grid; gap: 6px; } .privacy h2 { margin-top: 8px; }
 
 /* Ratings */
