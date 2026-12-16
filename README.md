@@ -62,4 +62,10 @@ To add words, put them in `data/extra-words.txt` and run `npm run words`. That r
 allowed word), `common.bin` (everyday words, for the easier computers) and `computer-avoids.json` (rude words
 the computer won't play).
 
-Fonts are Bricolage Grotesque and Figtree, under the Open Font License (see `public/fonts`).
+## Licence
+
+The code is under the [MIT licence](LICENSE). Some files come from elsewhere and keep their own terms:
+
+- The fonts, Bricolage Grotesque and Figtree, are under the Open Font License (see `public/fonts`).
+- `data/words.txt` is the ENABLE word list, which is in the public domain.
+- `data/more-words.txt` comes from SCOWL (see `data/SCOWL-copyright.txt`).
