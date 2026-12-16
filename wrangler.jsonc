@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rackmates",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "HUB", "class_name": "Hub" },
+      { "name": "ROOM", "class_name": "Room" }
+    ]
+  },
+  "kv_namespaces": [{ "binding": "WORDS", "id": "695bb0ae0314454dbf68e73d0770fc0f" }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub", "Room"] }]
+}

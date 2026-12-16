@@ -1,0 +1,65 @@
+# Rackmates
+
+A live word game for two to four players, with private and random games, computer players, favourites, ratings and leaderboards.
+
+Private and computer games have a choice of clock: 1 or 2 minutes a turn, 5 or 10 minutes each for the whole game,
+a day a turn, or a custom clock (up to 60 minutes a turn or 120 minutes each).
+Random games always use 2 minutes a turn. Games with a computer never change ratings.
+
+Play it at https://rackmates.rackmates.workers.dev
+
+## Run it on your computer
+
+    npm install
+    npm run dev        # then open http://localhost:8787
+
+To try a game alone, start one in the browser and fill the other seats with bots:
+
+    node test/bots.mjs GAMECODE 2
+
+## Test it
+
+    npm test           # rules and game logic
+    npm run test:e2e   # bots play whole games; needs `npm run dev` running, and a fresh database if you run it often (sign-ups are limited per hour)
+
+## Put it online (Cloudflare free plan)
+
+1. Create a free account at https://dash.cloudflare.com/sign-up and confirm your email.
+2. `npx wrangler login` and approve access in the browser.
+3. `npx wrangler kv namespace create WORDS`, then put the id it prints in `wrangler.jsonc` in place of the one there.
+4. `npm run deploy`. It prints the site's address, ending in `workers.dev`.
+
+Run step 4 again after any change. Accounts and scores are kept.
+
+## How it fits together
+
+| Where | What it does |
+|---|---|
+| `public/` | The website. `shared/engine.js` holds the board rules used by both browser and server |
+| `src/worker.js` | Front door: checks requests and passes them on |
+| `src/hub.js` | Accounts, favourites, blocks, who is online, random matching, leaderboards, turn alerts |
+| `src/rating.js` | Elo ratings: start at 1200, and games of 3 or 4 count as a match against each opponent |
+| `src/migrations.js` | Database changes, applied once each when a new version goes live |
+| `src/computer.js` | How the easy, medium and hard computers choose a move |
+| `src/periods.js` | When the weekly and monthly leaderboards start again (UTC, weeks from Monday) |
+| `src/push.js`, `public/sw.js` | "Your turn" notifications |
+| `public/shared/options.js` | The clocks, computer levels and quick reactions on offer |
+| `public/shared/avatars.js` | The colours and pictures players can pick for their avatar |
+| `public/shared/badges.js`, `src/badges.js` | What each badge is called, and the rules for earning it |
+| `public/js/motion.js`, `public/js/sound.js` | Movement and sounds. Movement is off for anyone who asks their device for less of it |
+| `src/room.js` | One per game: the board, the bag and the turn clock |
+| `src/game.js` | The rules of a game, with no network or storage |
+| `data/words.txt` | The public domain ENABLE word list (2 to 15 letters) |
+| `data/more-words.txt` | Newer words and British spellings ENABLE lacks, taken from the open SCOWL list by `scripts/find-extra-words.mjs`, less those in `data/not-words.txt`. SCOWL's licence, which has to stay with it, is in `data/SCOWL-copyright.txt` |
+| `data/extra-words.txt` | Words added by hand |
+
+Words the game refuses are kept for 120 days in a private store (the `WORDS` KV namespace) with how often they were
+tried, and nothing about who or which game. `npm run refused` lists the undecided ones with their Wiktionary meanings.
+`npm run refused -- add WORD` accepts words, which work in live games within about a minute without a deploy, and
+`npm run refused -- reject WORD` stops them being listed again.
+
+To add words, put them in `data/extra-words.txt` and run `npm run words`. That rebuilds `words.bin` (every
+allowed word), `common.bin` (everyday words, for the easier computers) and `computer-avoids.json` (rude words
+the computer won't play).
+
+Fonts are Bricolage Grotesque and Figtree, under the Open Font License (see `public/fonts`).

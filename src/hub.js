@@ -1,0 +1,629 @@
+// One Hub for the whole site: accounts, favourites, who is online, random matching and the leaderboard.
+import { DurableObject } from 'cloudflare:workers';
+import { validAvatar } from '../public/shared/avatars.js';
+import { LEVEL_NAMES, clockFor } from '../public/shared/options.js';
+import {
+  SESSION_MS, checkPassword, checkUsername, digest, hashPassword, newToken, passwordMatches, sessionCookie, tokenFrom,
+} from './auth.js';
+import { award } from './badges.js';
+import { MIGRATIONS, migrate } from './migrations.js';
+import { periodBounds } from './periods.js';
+import { createKeys, pushRequest, validEndpoint } from './push.js';
+import { newRatings } from './rating.js';
+
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MINUTE = 60_000;
+
+class Problem extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+
+export class Hub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.lastInvite = new Map();
+    this.periodCache = new Map();
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    const version = ctx.storage.kv.get('schema') ?? 0;
+    if (version < MIGRATIONS.length) {
+      ctx.storage.transactionSync(() => ctx.storage.kv.put('schema', migrate(this.sql, version)));
+    }
+  }
+
+  // ---------------------------------------------------------------- called by the worker and by rooms
+
+  async whoAmI(token) {
+    if (!token) return null;
+    const row = this.one(
+      'SELECT u.id, u.name, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?',
+      await digest(token), Date.now(),
+    );
+    return row ? { id: String(row.id), name: row.name, avatar: row.avatar } : null;
+  }
+
+  gameStarted({ code, kind, pace, startedAt, playerIds, computers }) {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        'INSERT OR IGNORE INTO games (code, kind, pace, started_at, computers) VALUES (?, ?, ?, ?, ?)',
+        code, kind, pace, startedAt, computers.length ? JSON.stringify(computers) : null,
+      );
+      for (const id of playerIds) this.sql.exec('INSERT OR IGNORE INTO seats (user_id, code) VALUES (?, ?)', Number(id), code);
+    });
+  }
+
+  /** A slow game has reached this player's turn. */
+  async turnStarted({ code, userId, deadline, here }) {
+    this.sql.exec('UPDATE games SET turn_user = ?, deadline = ? WHERE code = ? AND finished_at IS NULL', Number(userId), deadline, code);
+    if (here) return;
+    const against = this.opponents(code, Number(userId)).map((o) => o.name);
+    for (const s of this.sockets(userId)) send(s, { type: 'turn', code, against });
+    this.ctx.waitUntil(this.notify(Number(userId)));
+  }
+
+  canPlayTogether(userId, otherIds) {
+    const apart = this.keptApart(userId);
+    return !otherIds.some((id) => apart.has(id));
+  }
+
+  /**
+   * Safe to call more than once: only the first report of a game changes anyone's record.
+   * Returns, in the order given, each player's rating after the game (null if the game did not count) and new badges.
+   */
+  recordFinish(game) {
+    const { code, finishedAt, counted, results, computers } = game;
+    this.gameStarted(game);
+    this.periodCache.clear();
+    this.ctx.storage.transactionSync(() => {
+      if (this.one('SELECT finished_at FROM games WHERE code = ?', code).finished_at) return;
+      this.sql.exec(
+        'UPDATE games SET finished_at = ?, counted = ?, turn_user = NULL, computers = ? WHERE code = ?',
+        finishedAt, counted ? 1 : 0, computers.length ? JSON.stringify(computers) : null, code,
+      );
+      const before = counted && results.map((r) => ({
+        ...this.one('SELECT rating, games FROM users WHERE id = ?', Number(r.id)), place: r.place,
+      }));
+      const after = counted && newRatings(before);
+      results.forEach((r, k) => {
+        const id = Number(r.id);
+        this.sql.exec('UPDATE seats SET score = ?, outcome = ?, place = ? WHERE user_id = ? AND code = ?', r.score, r.outcome, r.place, id, code);
+        if (!counted) { award(this.sql, id, code, { ...r, bestWord: r.bestWordScore }); return; }
+        this.sql.exec(
+          'UPDATE seats SET rating = ?, rating_change = ? WHERE user_id = ? AND code = ?', after[k], after[k] - before[k].rating, id, code,
+        );
+        this.sql.exec(
+          `UPDATE users SET rating = ?, games = games + 1, wins = wins + ?, ties = ties + ?, best_game = MAX(best_game, ?),
+             best_word = CASE WHEN ? > best_word_score THEN ? ELSE best_word END,
+             best_word_score = MAX(best_word_score, ?)
+           WHERE id = ?`,
+          after[k], r.outcome === 'win' ? 1 : 0, r.outcome === 'tie' ? 1 : 0, r.score,
+          r.bestWordScore, r.bestWord, r.bestWordScore, id,
+        );
+      });
+      // Once everyone's record is saved, because some badges compare players
+      if (counted) for (const r of results) award(this.sql, Number(r.id), code, { ...r, bestWord: r.bestWordScore });
+    });
+    const won = this.all('SELECT user_id, badge FROM badges WHERE code = ?', code);
+    return {
+      badges: results.map((r) => won.filter((b) => b.user_id === Number(r.id)).map((b) => b.badge)),
+      ratings: counted ? results.map((r) => {
+        const seat = this.one('SELECT rating, rating_change FROM seats WHERE user_id = ? AND code = ?', Number(r.id), code);
+        return { rating: seat.rating, change: seat.rating_change };
+      }) : null,
+    };
+  }
+
+  // ---------------------------------------------------------------- web requests
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/ws/hub') return this.connect(request);
+    try {
+      return await this.route(request, url);
+    } catch (error) {
+      if (error instanceof Problem) return Response.json({ error: error.message }, { status: error.status });
+      console.error(error);
+      return Response.json({ error: 'Something went wrong on our side. Please try again.' }, { status: 500 });
+    }
+  }
+
+  async route(request, url) {
+    const body = request.method === 'POST' ? await readJson(request) : {};
+    const key = `${request.method} ${url.pathname.slice('/api/'.length)}`;
+    const address = request.headers.get('CF-Connecting-IP') ?? 'local';
+
+    if (key === 'POST signup') return this.signUp(request, body, address);
+    if (key === 'POST signin') return this.signIn(request, body, address);
+    if (key === 'POST signout') return this.signOut(request);
+
+    const user = await this.whoAmI(tokenFrom(request));
+    if (key === 'GET me') return Response.json({ user: user && { name: user.name, avatar: user.avatar } });
+    if (key === 'GET leaderboard') return Response.json(this.leaderboard(user, url.searchParams.get('period')));
+    if (key === 'GET player') return Response.json(this.profile(user, url.searchParams.get('name') ?? ''));
+    if (!user) throw new Problem('Sign in to do that.', 401);
+
+    switch (key) {
+      case 'GET home': return Response.json(this.home(user));
+      case 'GET players': return Response.json(this.search(user, url.searchParams.get('q') ?? ''));
+      case 'POST favourite': return Response.json(this.setFavourite(user, body));
+      case 'GET turns': return Response.json({ turns: this.turnsFor(Number(user.id)) });
+      case 'POST avatar': return Response.json(this.setAvatar(user, body));
+      case 'POST block': return Response.json(this.setBlock(user, body));
+      case 'GET push-key': return Response.json({ key: (await this.pushKeys()).publicKey });
+      case 'POST push': return Response.json(this.setPush(user, body, url.origin));
+      case 'POST games': return Response.json({ code: await this.startRoom(user, body) });
+      default: throw new Problem('Not found.', 404);
+    }
+  }
+
+  async signUp(request, { name, password }, address) {
+    const problem = checkUsername(name) ?? checkPassword(password);
+    if (problem) throw new Problem(problem);
+    const taken = () => new Problem(`The username ${name} is taken. Try another.`, 409);
+    if (this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase())) throw taken();
+    this.spend(`signup|${address}`, 20, 60 * MINUTE, 'Too many new accounts from this connection. Try again in an hour.');
+    const hash = await hashPassword(password);
+    let row;
+    try {
+      row = this.one(
+        'INSERT INTO users (name, name_key, password, created_at) VALUES (?, ?, ?, ?) RETURNING id',
+        name, name.toLowerCase(), hash, Date.now(),
+      );
+    } catch (error) {
+      if (String(error).includes('UNIQUE')) throw taken();
+      throw error;
+    }
+    return this.openSession(request, { id: row.id, name, avatar: null });
+  }
+
+  async signIn(request, { name, password }, address) {
+    if (typeof name !== 'string' || typeof password !== 'string' || password.length > 200) {
+      throw new Problem('Enter your username and password.');
+    }
+    const key = `signin|${address}|${name.toLowerCase().slice(0, 32)}`;
+    const tooMany = 'Too many tries. Wait 15 minutes and try again.';
+    this.spend(key, 10, 15 * MINUTE, tooMany);
+    this.spend(`signin|${address}`, 100, 15 * MINUTE, tooMany);
+    const user = this.one('SELECT id, name, avatar, password FROM users WHERE name_key = ?', name.toLowerCase());
+    if (!user || !(await passwordMatches(password, user.password))) {
+      throw new Problem('That username and password do not match.', 401);
+    }
+    this.sql.exec('DELETE FROM throttle WHERE key = ?', key);
+    return this.openSession(request, user);
+  }
+
+  async openSession(request, { id: userId, name, avatar }) {
+    const token = newToken();
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?', userId, Date.now());
+    this.sql.exec('INSERT INTO sessions VALUES (?, ?, ?)', await digest(token), userId, Date.now() + SESSION_MS);
+    return Response.json({ user: { name, avatar } }, { headers: { 'Set-Cookie': sessionCookie(request, token) } });
+  }
+
+  async signOut(request) {
+    const token = tokenFrom(request);
+    if (token) this.sql.exec('DELETE FROM sessions WHERE token = ?', await digest(token));
+    return Response.json({}, { headers: { 'Set-Cookie': sessionCookie(request, null) } });
+  }
+
+  spend(key, limit, windowMs, message) {
+    const now = Date.now();
+    this.sql.exec('DELETE FROM throttle WHERE resets_at < ?', now);
+    const { count } = this.one(
+      `INSERT INTO throttle VALUES (?, 1, ?) ON CONFLICT (key) DO UPDATE SET count = count + 1 RETURNING count`,
+      key, now + windowMs,
+    );
+    if (count > limit) throw new Problem(message, 429);
+  }
+
+  home(user) {
+    const id = Number(user.id);
+    return {
+      me: this.ranked(this.one('SELECT * FROM users WHERE id = ?', id)),
+      favourites: this.favourites(id),
+      blocked: this.blockedNames(id),
+      playing: this.gamesFor(id, false, 10),
+      recent: this.gamesFor(id, true, 10),
+    };
+  }
+
+  favourites(id) {
+    const online = this.onlineFor(id);
+    return this.all(
+      'SELECT u.id, u.name, u.avatar FROM favourites f JOIN users u ON u.id = f.favourite_id WHERE f.user_id = ? ORDER BY u.name_key', id,
+    ).map((u) => ({ name: u.name, avatar: u.avatar, online: online.has(String(u.id)) }))
+      .sort((a, b) => b.online - a.online);
+  }
+
+  gamesFor(id, finished, limit) {
+    const games = this.all(
+      `SELECT g.*, s.score, s.outcome, s.rating_change FROM seats s JOIN games g ON g.code = s.code
+       WHERE s.user_id = ? AND g.finished_at IS ${finished ? 'NOT NULL' : 'NULL'}
+       ORDER BY ${finished ? 'g.finished_at DESC' : 'g.turn_user = s.user_id DESC, g.started_at DESC'} LIMIT ?`, id, limit,
+    );
+    return games.map((g) => ({
+      code: g.code, kind: g.kind, pace: g.pace, at: g.finished_at ?? g.started_at, score: g.score, outcome: g.outcome,
+      counted: !!g.counted, ratingChange: g.rating_change,
+      // Only slow games report whose turn it is
+      yourTurn: clockFor(g.pace)?.slow && g.turn_user ? g.turn_user === id : null, deadline: g.deadline,
+      others: this.opponents(g.code, id),
+    }));
+  }
+
+  opponents(code, id) {
+    const people = this.all('SELECT u.name, u.avatar, s.score FROM seats s JOIN users u ON u.id = s.user_id WHERE s.code = ? AND s.user_id != ?', code, id);
+    const computers = JSON.parse(this.one('SELECT computers FROM games WHERE code = ?', code)?.computers ?? '[]');
+    return [...people, ...computers.map((c) => ({ ...c, computer: true }))];
+  }
+
+  turnsFor(id) {
+    return this.all('SELECT g.code FROM seats s JOIN games g ON g.code = s.code WHERE s.user_id = ? AND g.turn_user = ? AND g.finished_at IS NULL LIMIT 10', id, id)
+      .map(({ code }) => ({ code, against: this.opponents(code, id).map((o) => o.name) }));
+  }
+
+  leaderboard(user, period) {
+    if (period === 'week' || period === 'month') return this.periodBoard(user, period);
+    const mine = user && this.one('SELECT * FROM users WHERE id = ?', Number(user.id));
+    return {
+      players: this.all('SELECT * FROM users WHERE games > 0 ORDER BY rating DESC, wins DESC, id LIMIT 50').map((r) => this.card(r)),
+      you: mine?.games ? this.ranked(mine) : null,
+      newcomers: this.all('SELECT name, avatar FROM users WHERE games = 0 ORDER BY id DESC LIMIT 24'),
+    };
+  }
+
+  /** Who has gained the most rating since the week (Monday) or month began, in UTC. */
+  periodBoard(user, period) {
+    const { since, until } = periodBounds(period, new Date());
+    let board = this.periodCache.get(period);
+    if (board?.since !== since) {
+      board = {
+        since,
+        rows: this.all(
+          `SELECT u.name, u.avatar, SUM(s.rating_change) AS gained, SUM(s.outcome = 'win') AS wins, SUM(s.outcome = 'loss') AS losses,
+             COUNT(*) AS games, MAX(s.score) AS bestGame, u.rating
+           FROM games g JOIN seats s ON s.code = g.code JOIN users u ON u.id = s.user_id
+           WHERE g.finished_at >= ? AND g.counted = 1 GROUP BY u.id ORDER BY gained DESC, wins DESC, u.id`, since,
+        ),
+      };
+      this.periodCache.set(period, board); // cleared whenever a game finishes
+    }
+    const at = user ? board.rows.findIndex((r) => r.name === user.name) : -1;
+    return { players: board.rows.slice(0, 50), you: at >= 0 ? { ...board.rows[at], rank: at + 1 } : null, until };
+  }
+
+  /** A player's card plus their place on the leaderboard, which starts with their first counted game. */
+  ranked(u) {
+    if (!u.games) return { ...this.card(u), rank: null };
+    const { ahead } = this.one(
+      `SELECT COUNT(*) AS ahead FROM users
+       WHERE games > 0 AND (rating > ? OR (rating = ? AND (wins > ? OR (wins = ? AND id < ?))))`,
+      u.rating, u.rating, u.wins, u.wins, u.id,
+    );
+    return { ...this.card(u), rank: ahead + 1 };
+  }
+
+  search(user, query) {
+    const q = query.toLowerCase();
+    if (!/^[a-z0-9_]{1,16}$/.test(q)) return { players: [] };
+    const stars = this.starredBy(user);
+    const online = this.onlineFor(user.id);
+    // '{' sorts just after every letter, digit and underscore, so this is an indexed "starts with".
+    return {
+      players: this.all(
+        'SELECT id, name, avatar FROM users WHERE name_key >= ? AND name_key < ? AND id != ? ORDER BY name_key LIMIT 8', q, `${q}{`, Number(user.id),
+      ).map((u) => ({ name: u.name, avatar: u.avatar, favourite: stars.has(u.id), online: online.has(String(u.id)) })),
+    };
+  }
+
+  profile(user, name) {
+    const row = this.one('SELECT * FROM users WHERE name_key = ?', name.toLowerCase());
+    if (!row) throw new Problem('There is no player with that name.', 404);
+    const you = row.id === Number(user?.id);
+    const history = this.all(
+      `SELECT g.finished_at AS at, s.rating, s.rating_change AS change FROM seats s JOIN games g ON g.code = s.code
+       WHERE s.user_id = ? AND g.counted = 1 ORDER BY g.finished_at DESC LIMIT 60`, row.id,
+    ).reverse();
+    return {
+      player: {
+        ...this.ranked(row),
+        you,
+        online: user ? this.onlineFor(user.id).has(String(row.id)) : null, // only shown to people who are signed in
+        blocked: !!user && !!this.one('SELECT 1 AS yes FROM blocks WHERE user_id = ? AND blocked_id = ?', Number(user.id), row.id),
+      },
+      badges: this.all('SELECT badge, earned_at AS at FROM badges WHERE user_id = ? ORDER BY earned_at', row.id),
+      history,
+      rivals: this.headToHead(row.id),
+      versusYou: user && !you ? this.headToHead(row.id, Number(user.id))[0] ?? null : null,
+      blocked: you ? this.blockedNames(row.id) : [],
+      recent: this.gamesFor(row.id, true, 10),
+    };
+  }
+
+  /** Rated games this player shared with others: how often they finished ahead, behind or level. */
+  headToHead(id, rival = null) {
+    return this.all(
+      `SELECT u.name, u.avatar, COUNT(*) AS games, SUM(s.place < o.place) AS ahead, SUM(s.place > o.place) AS behind, SUM(s.place = o.place) AS level
+       FROM seats s JOIN games g ON g.code = s.code AND g.counted = 1
+       JOIN seats o ON o.code = s.code AND o.user_id != s.user_id JOIN users u ON u.id = o.user_id
+       WHERE s.user_id = ?1 AND (?2 IS NULL OR o.user_id = ?2) GROUP BY o.user_id ORDER BY games DESC, ahead DESC LIMIT 8`, id, rival,
+    );
+  }
+
+  /** `avatar` is null to go back to the one made from their name. */
+  setAvatar(user, { avatar = null }) {
+    if (avatar !== null && !validAvatar(avatar)) throw new Problem('Pick a colour and a picture or letter.');
+    this.sql.exec('UPDATE users SET avatar = ? WHERE id = ?', avatar, Number(user.id));
+    this.periodCache.clear();
+    return { user: { name: user.name, avatar } };
+  }
+
+  // ---------------------------------------------------------------- blocking
+
+  setBlock(user, { name, on }) {
+    const target = typeof name === 'string' && this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase());
+    if (!target) throw new Problem('There is no player with that name.', 404);
+    const id = Number(user.id);
+    if (target.id === id) throw new Problem('You cannot block yourself.');
+    if (on) {
+      if (this.one('SELECT COUNT(*) AS n FROM blocks WHERE user_id = ?', id).n >= 500) throw new Problem('You have reached the limit for blocked players.');
+      this.sql.exec('INSERT OR IGNORE INTO blocks VALUES (?, ?)', id, target.id);
+      this.sql.exec('DELETE FROM favourites WHERE (user_id = ?1 AND favourite_id = ?2) OR (user_id = ?2 AND favourite_id = ?1)', id, target.id);
+    } else {
+      this.sql.exec('DELETE FROM blocks WHERE user_id = ? AND blocked_id = ?', id, target.id);
+    }
+    return { blocked: this.blockedNames(id), favourites: this.favourites(id) };
+  }
+
+  blockedNames(id) {
+    return this.all('SELECT u.name FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.user_id = ? ORDER BY u.name_key', id).map((r) => r.name);
+  }
+
+  /** Everyone this player has blocked or been blocked by. */
+  keptApart(id) {
+    return new Set(this.all(
+      'SELECT blocked_id AS id FROM blocks WHERE user_id = ?1 UNION SELECT user_id FROM blocks WHERE blocked_id = ?1', Number(id),
+    ).map((r) => String(r.id)));
+  }
+
+  /** Who this player can see online: people who blocked them simply look offline. */
+  onlineFor(id) {
+    const online = this.onlineIds();
+    for (const other of this.keptApart(id)) online.delete(other);
+    return online;
+  }
+
+  // ---------------------------------------------------------------- notifications
+
+  async pushKeys() {
+    let keys = this.ctx.storage.kv.get('push-keys');
+    if (!keys) {
+      const made = await createKeys();
+      keys = this.ctx.storage.kv.get('push-keys'); // another request may have got there first
+      if (!keys) this.ctx.storage.kv.put('push-keys', keys = made);
+    }
+    return keys;
+  }
+
+  setPush(user, { endpoint, on }, site) {
+    const id = Number(user.id);
+    if (!on) {
+      if (typeof endpoint === 'string') this.sql.exec('DELETE FROM push WHERE endpoint = ? AND user_id = ?', endpoint, id);
+      return {};
+    }
+    if (!validEndpoint(endpoint)) throw new Problem('This browser’s notifications are not supported.');
+    this.sql.exec('INSERT INTO push VALUES (?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, site = excluded.site', endpoint, id, site);
+    // Keep the ten newest devices
+    this.sql.exec('DELETE FROM push WHERE user_id = ?1 AND rowid NOT IN (SELECT rowid FROM push WHERE user_id = ?1 ORDER BY rowid DESC LIMIT 10)', id);
+    return {};
+  }
+
+  async notify(userId) {
+    const devices = this.all('SELECT endpoint, site FROM push WHERE user_id = ?', userId);
+    if (!devices.length) return;
+    const keys = await this.pushKeys();
+    await Promise.all(devices.map(async ({ endpoint, site }) => {
+      try {
+        const response = await fetch(await pushRequest(endpoint, keys, site));
+        if (response.status === 404 || response.status === 410) this.sql.exec('DELETE FROM push WHERE endpoint = ?', endpoint);
+        else if (!response.ok) console.error('push refused', new URL(endpoint).hostname, response.status, (await response.text()).slice(0, 200));
+      } catch (error) { console.error('push failed', error); }
+    }));
+  }
+
+  // ---------------------------------------------------------------- favourites
+
+  setFavourite(user, { name, on }) {
+    const target = typeof name === 'string' && this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase());
+    if (!target) throw new Problem('There is no player with that name.', 404);
+    const id = Number(user.id);
+    if (target.id === id) throw new Problem('You cannot favourite yourself.');
+    if (on) {
+      if (this.one('SELECT 1 AS yes FROM blocks WHERE user_id = ? AND blocked_id = ?', id, target.id)) throw new Problem('Unblock this player first.');
+      if (this.one('SELECT COUNT(*) AS n FROM favourites WHERE user_id = ?', id).n >= 200) {
+        throw new Problem('You can have up to 200 favourites.');
+      }
+      this.sql.exec('INSERT OR IGNORE INTO favourites VALUES (?, ?)', id, target.id);
+    } else {
+      this.sql.exec('DELETE FROM favourites WHERE user_id = ? AND favourite_id = ?', id, target.id);
+    }
+    return { favourites: this.favourites(id) };
+  }
+
+  starredBy(user) {
+    if (!user) return new Set();
+    return new Set(this.all('SELECT favourite_id AS id FROM favourites WHERE user_id = ?', Number(user.id)).map((r) => r.id));
+  }
+
+  card(u) {
+    return {
+      name: u.name, avatar: u.avatar, rating: u.rating, games: u.games, wins: u.wins, ties: u.ties, losses: u.games - u.wins - u.ties,
+      bestGame: u.best_game, bestWord: u.best_word, bestWordScore: u.best_word_score,
+    };
+  }
+
+  startRoom(user, { pace = 'turn', computer }) {
+    if (!clockFor(pace)) throw new Problem('Choose a clock for this game.');
+    if (computer !== undefined && !Object.hasOwn(LEVEL_NAMES, computer)) throw new Problem('Choose easy, medium or hard.');
+    this.spend(`create|${user.id}`, 30, 60 * MINUTE, 'That is a lot of new games. Take a short break.');
+    return this.createRoom(computer ? 'computer' : 'private', [user], { pace, computers: computer ? [computer] : [] });
+  }
+
+  async createRoom(kind, players, { pace = 'turn', computers = [] } = {}) {
+    const seated = players.map(({ id, name }) => ({ id, name, avatar: this.one('SELECT avatar FROM users WHERE id = ?', Number(id))?.avatar }));
+    for (let tries = 0; tries < 5; tries++) {
+      const code = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => CODE_LETTERS[b % 32]).join('');
+      const room = this.env.ROOM.get(this.env.ROOM.idFromName(code));
+      const started = await room.create({ code, kind, pace, players: seated, computers });
+      if (!started) continue; // that code is already in use
+      if (started.summary) this.gameStarted(started.summary);
+      if (started.turn) await this.turnStarted(started.turn);
+      return code;
+    }
+    throw new Problem('Could not make a game just now. Please try again.', 503);
+  }
+
+  // ---------------------------------------------------------------- live connection
+
+  connect(request) {
+    const user = { id: request.headers.get('x-user-id'), name: request.headers.get('x-user-name') };
+    const [client, server] = Object.values(new WebSocketPair());
+    const wasOnline = this.onlineIds().has(user.id);
+    this.ctx.acceptWebSocket(server, [user.id]);
+    server.serializeAttachment({ ...user, queue: 0, since: 0 });
+    if (!wasOnline) this.announce(user, true);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(socket, raw) {
+    let message;
+    try { message = typeof raw === 'string' && raw.length < 1000 && JSON.parse(raw); } catch { /* ignored below */ }
+    if (!message) return;
+    const me = socket.deserializeAttachment();
+
+    if (message.type === 'queue' && [2, 3, 4].includes(message.size)) {
+      const previous = me.queue;
+      socket.serializeAttachment({ ...me, queue: message.size, since: Date.now() });
+      if (previous && previous !== message.size) this.tellQueue(previous);
+      await this.match(message.size);
+    } else if (message.type === 'unqueue' && me.queue) {
+      socket.serializeAttachment({ ...me, queue: 0 });
+      this.tellQueue(me.queue);
+    } else if (message.type === 'invite') {
+      this.invite(socket, me, message);
+    }
+  }
+
+  webSocketClose(socket) { this.gone(socket); }
+  webSocketError(socket) { this.gone(socket); }
+
+  gone(socket) {
+    const me = socket.deserializeAttachment();
+    if (!me || me.closed) return;
+    socket.serializeAttachment({ ...me, queue: 0, closed: true });
+    if (me.queue) this.tellQueue(me.queue);
+    if (!this.onlineIds().has(me.id)) this.announce(me, false);
+  }
+
+  sockets(tag) {
+    return this.ctx.getWebSockets(tag).filter((s) => s.readyState === WebSocket.OPEN && !s.deserializeAttachment()?.closed);
+  }
+
+  onlineIds() {
+    return new Set(this.sockets().map((s) => s.deserializeAttachment().id));
+  }
+
+  /** Everyone waiting for a game of this size, longest wait first, one entry per person. */
+  waiting(size) {
+    const people = new Map();
+    const entries = this.sockets()
+      .map((socket) => ({ socket, ...socket.deserializeAttachment() }))
+      .filter((e) => e.queue === size)
+      .sort((a, b) => a.since - b.since);
+    for (const { socket, id, name } of entries) {
+      if (!people.has(id)) people.set(id, { id, name, sockets: [] });
+      people.get(id).sockets.push(socket);
+    }
+    return [...people.values()];
+  }
+
+  async match(size) {
+    const group = this.compatible(this.waiting(size), size);
+    if (!group) { this.tellQueue(size); return; }
+    // Take them out of the queue before the first await, so nobody can be matched twice.
+    for (const person of group) {
+      for (const s of person.sockets) s.serializeAttachment({ ...s.deserializeAttachment(), queue: 0 });
+    }
+    this.tellQueue(size);
+    let message;
+    try {
+      message = { type: 'matched', code: await this.createRoom('random', group.map(({ id, name }) => ({ id, name }))) };
+    } catch (error) {
+      console.error(error);
+      message = { type: 'queue-failed', message: 'We found players but could not start the game. Please try again.' };
+    }
+    for (const person of group) for (const s of person.sockets) send(s, message);
+  }
+
+  /** The longest-waiting people who can all play together, leaving out anyone kept apart by a block. */
+  compatible(people, size) {
+    const apart = new Map(people.map((p) => [p.id, this.keptApart(p.id)]));
+    for (let first = 0; first + size <= people.length; first++) {
+      const group = [people[first]];
+      for (const p of people.slice(first + 1)) {
+        if (group.length < size && group.every((g) => !apart.get(g.id).has(p.id))) group.push(p);
+      }
+      if (group.length === size) return group;
+    }
+    return null;
+  }
+
+  tellQueue(size) {
+    const people = this.waiting(size);
+    // Never claim the table is full: if two people are kept apart by a block, it still needs someone else.
+    const waiting = Math.min(people.length, size - 1);
+    for (const p of people) for (const s of p.sockets) send(s, { type: 'queued', size, waiting });
+  }
+
+  invite(socket, me, { to, code }) {
+    if (typeof to !== 'string' || !/^[A-HJ-NP-Z2-9]{6}$/.test(code)) return;
+    const target = this.one('SELECT id, name FROM users WHERE name_key = ?', to.toLowerCase());
+    if (!target || String(target.id) === me.id) return;
+    const key = `${me.id}|${target.id}|${code}`;
+    const now = Date.now();
+    for (const [k, at] of this.lastInvite) if (now - at > 10_000) this.lastInvite.delete(k);
+    if (this.lastInvite.has(key)) return send(socket, { type: 'invited', to: target.name, ok: true });
+    // A blocked invitation looks the same as the player being away.
+    const theirs = this.keptApart(me.id).has(String(target.id)) ? [] : this.sockets(String(target.id));
+    if (theirs.length) this.lastInvite.set(key, now);
+    for (const s of theirs) send(s, { type: 'invite', from: me.name, code });
+    send(socket, { type: 'invited', to: target.name, ok: theirs.length > 0 });
+  }
+
+  /** Tell people who favourited this player that they came online or left. */
+  announce(user, online) {
+    const fans = new Set(this.all('SELECT user_id FROM favourites WHERE favourite_id = ?', Number(user.id)).map((r) => String(r.user_id)));
+    for (const s of this.sockets()) {
+      if (fans.has(s.deserializeAttachment().id)) send(s, { type: 'presence', name: user.name, online });
+    }
+  }
+
+  // ---------------------------------------------------------------- small helpers
+
+  all(query, ...args) { return this.sql.exec(query, ...args).toArray(); }
+  one(query, ...args) { return this.all(query, ...args)[0] ?? null; }
+}
+
+function send(socket, message) {
+  try { socket.send(JSON.stringify(message)); } catch { /* it closed a moment ago */ }
+}
+
+async function readJson(request) {
+  if (!request.headers.get('Content-Type')?.startsWith('application/json')) throw new Problem('Send JSON.', 415);
+  const text = await request.text();
+  if (text.length > 2000) throw new Problem('That request is too large.', 413);
+  if (!text) return {};
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === 'object') return value;
+  } catch { /* fall through */ }
+  throw new Problem('That request could not be read.');
+}

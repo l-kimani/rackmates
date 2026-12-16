@@ -1,0 +1,26 @@
+{
+  "name": "rackmates",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node test/e2e.mjs",
+    "deploy": "wrangler deploy",
+    "words": "node scripts/build-dictionary.mjs",
+    "refused": "node scripts/refused.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/figtree": "^5.3.1",
+    "wordlist-english": "^1.2.1",
+    "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "obscenity": "^0.4.6"
+  }
+}

@@ -1,0 +1,52 @@
+// Front door: checks where a request came from, then hands it to the Hub (accounts, matching,
+// leaderboard) or to the Room that owns one game. Static files are served before this runs.
+import { tokenFrom } from './auth.js';
+
+export { Hub } from './hub.js';
+export { Room } from './room.js';
+
+export const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const hub = env.HUB.get(env.HUB.idFromName('hub'));
+    const isSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+
+    // Browsers always send Origin on sockets and cross-site posts, so this stops other sites acting as you.
+    const origin = request.headers.get('Origin');
+    if ((isSocket || request.method !== 'GET') && (!origin || hostOf(origin) !== url.host)) {
+      return Response.json({ error: 'That request came from another site.' }, { status: 403 });
+    }
+
+    if (url.pathname.startsWith('/api/')) return hub.fetch(request);
+
+    if (!isSocket) return new Response('Not found', { status: 404 });
+    const user = await hub.whoAmI(tokenFrom(request));
+
+    let target;
+    const room = url.pathname.match(/^\/ws\/game\/([^/]+)$/);
+    if (url.pathname === '/ws/hub') target = hub;
+    else if (room && CODE_PATTERN.test(room[1])) target = env.ROOM.get(env.ROOM.idFromName(room[1]));
+    else return new Response('Not found', { status: 404 });
+
+    if (!user) return refuseSocket(4401, 'Sign in to play.');
+    const forwarded = new Request(request);
+    forwarded.headers.set('x-user-id', user.id);
+    forwarded.headers.set('x-user-name', user.name);
+    forwarded.headers.set('x-user-avatar', user.avatar ?? '');
+    return target.fetch(forwarded);
+  },
+};
+
+function hostOf(origin) {
+  try { return new URL(origin).host; } catch { return null; }
+}
+
+// A browser cannot read a failed socket handshake, so accept, say why, and close.
+export function refuseSocket(code, reason) {
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  server.close(code, reason);
+  return new Response(null, { status: 101, webSocket: client });
+}
