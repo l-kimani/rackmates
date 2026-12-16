@@ -4,7 +4,7 @@
 // The whole site apart from the game screen: which page to show, signing in, home, leaderboard and profiles.
 // Screens are functions that fill <main>. See docs/how-it-works.md for how they are kept up to date.
 import { BADGES } from '../shared/badges.js';
-import { CUSTOM, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
+import { CUSTOM, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
 import { alertState, turnOffAlerts, turnOnAlerts } from './alerts.js';
 import { avatar, chooseAvatar } from './avatar.js';
 import { ratingChart } from './chart.js';
@@ -57,7 +57,10 @@ function route() {
   const game = path.match(/^\/game\/([A-Za-z0-9]+)\/?$/);
   const player = path.match(/^\/player\/([A-Za-z0-9_]+)\/?$/);
 
+  const admin = app.user?.admin && path.match(/^\/admin(?:\/player\/([A-Za-z0-9_]+))?\/?$/);
+
   if (path === '/leaderboard') leaderboardView();
+  else if (path === '/privacy') privacyView();
   else if (player) playerView(player[1]);
   else if (!app.user) authView(game?.[1].toUpperCase());
   else if (game) {
@@ -67,9 +70,22 @@ function route() {
     main.replaceChildren(view.el);
     refresh = view.refresh;
     leaveView = view.close;
-  } else homeView();
+  } else if (admin) openAdmin(admin[1]);
+  else homeView();
   main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
+}
+
+/** The admin pages are fetched only when an admin opens them. */
+async function openAdmin(name) {
+  let close = null;
+  let left = false;
+  leaveView = () => { left = true; close?.(); };
+  main.replaceChildren(h('p.loading', 'Loading…'));
+  try {
+    const { adminView } = await import('./admin.js');
+    if (!left) close = adminView(main, name);
+  } catch { if (!left) main.replaceChildren(h('p.problem', 'Could not load this page. Check your connection and try again.')); }
 }
 
 const link = (href, ...children) => h('a', { href, 'data-link': true }, ...children);
@@ -83,6 +99,7 @@ function drawHeader() {
       h('span.mark', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('span', 'Rackmates')),
     h('nav',
       h('a', { href: '/leaderboard', 'data-link': true, 'aria-current': here('/leaderboard') }, 'Leaderboard'),
+      app.user?.admin && h('a', { href: '/admin', 'data-link': true, 'aria-current': here('/admin') }, 'Admin'),
       app.user
         ? h('a.me', { href: `/player/${app.user.name}`, 'data-link': true, 'aria-current': here(`/player/${app.user.name}`) }, avatar(app.user, 'small'), h('span', app.user.name))
         : h('a', { href: '/', 'data-link': true }, 'Sign in')),
@@ -132,7 +149,8 @@ function authView(gameCode) {
         button,
         h('p.switch', creating ? 'Already have an account? ' : 'New here? ',
           h('button.link', { type: 'button', onclick: () => { mode = creating ? 'signin' : 'signup'; draw({ name: name.value }); } },
-            creating ? 'Sign in' : 'Create an account'))),
+            creating ? 'Sign in' : 'Create an account')),
+        h('p.muted', 'Rackmates notes when and where you visit from. ', link('/privacy', 'What we keep'))),
     ));
     if (matchMedia('(hover: hover)').matches) name.focus();
   };
@@ -615,6 +633,7 @@ async function playerView(name) {
             h('button.small', { type: 'button', onclick: () => block(b, false) }, 'Unblock'))))),
         other && h('button.quiet', { type: 'button', onclick: () => block(player.name, !player.blocked) },
           player.blocked ? `Unblock ${player.name}` : `Block ${player.name}`),
+        player.you && h('p.muted', link('/privacy', 'What Rackmates keeps about you')),
       ].filter(Boolean));
     } catch (error) { if (refresh === current) box.replaceChildren(h('section.card', h('p.problem', error.message), link('/', 'Back to home'))); }
   };
@@ -661,6 +680,34 @@ function versusText(name, v) {
   if (v.ahead === v.behind) return `You and ${name} are level: each has finished ahead ${times(v.ahead)}.${level}`;
   return v.behind > v.ahead
     ? `You lead ${name} ${v.behind}–${v.ahead}.${level}` : `${name} leads you ${v.ahead}–${v.behind}.${level}`;
+}
+
+// ---------------------------------------------------------------- privacy
+
+/** Has to match what the server really does: see src/activity.js, src/room.js and src/new-words.js. */
+function privacyView() {
+  document.title = 'Privacy · Rackmates';
+  const part = (title, ...items) => [h('h2', title), h('ul', items.map((text) => h('li', text)))];
+  main.replaceChildren(h('section.card.wide.privacy',
+    h('h1', 'What Rackmates keeps'),
+    h('p', 'Rackmates has no adverts and doesn’t sell or share your information. This is everything it keeps, and who can see it.'),
+    part('Anyone can see',
+      'Your username, avatar, rating, badges, results and best words. They’re on your profile and the leaderboards.',
+      'Signed-in players can also see whether you’re online, unless one of you has blocked the other.'),
+    part('Only the people who run Rackmates can see',
+      'When you create an account, sign in, sign out or visit, and when someone types the wrong password for your account.',
+      'The internet address (IP address) you used, with the town, region, country, time zone and network it seems to belong to. It isn’t your exact location.',
+      'The kind of device, system, browser and language you used.',
+      'Who you’ve favourited and blocked, which games you’re in and who you’re playing.'),
+    h('p', `Addresses, devices and visits are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, fix problems and spot misuse.`),
+    part('Kept to make the site work',
+      'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies.',
+      'Your password, scrambled so that nobody can read it.',
+      'An address for sending turn alerts to your device, if you turn them on.',
+      'The moves in each game, deleted 30 days after it ends. Your scores and results stay with your account.',
+      'Words the game refused, kept for 120 days without your name, so that missing words can be added.'),
+    h('p.muted', 'The site runs on Cloudflare, which handles every visit. The code is public, so you can ',
+      h('a', { href: 'https://github.com/l-kimani/rackmates' }, 'check how it works or ask a question on GitHub'), '.')));
 }
 
 // ---------------------------------------------------------------- start

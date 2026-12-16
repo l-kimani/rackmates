@@ -113,6 +113,24 @@ export const MIGRATIONS = [
     ).toArray();
     for (const { user_id: id, code } of seats) award(sql, id, code);
   },
+
+  // 6. Devices, sign-ins and visits, for the admin pages
+  (sql) => sql.exec(`
+    CREATE TABLE devices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL,
+      first_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
+      ip TEXT, country TEXT, region TEXT, city TEXT, timezone TEXT, network TEXT, language TEXT,
+      browser TEXT, version TEXT, system TEXT, kind TEXT
+    );
+    CREATE INDEX devices_by_user ON devices (user_id, last_at);
+    CREATE TABLE activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT NOT NULL, user_id INTEGER NOT NULL, device_id INTEGER,
+      at INTEGER NOT NULL, until INTEGER NOT NULL, ip TEXT, country TEXT, region TEXT, city TEXT
+    );
+    CREATE INDEX activity_by_user ON activity (user_id, at);
+    CREATE INDEX activity_by_device ON activity (device_id);
+    CREATE INDEX activity_by_time ON activity (at);
+  `),
 ];
 
 /** Bring a database up to date and return its new version. */

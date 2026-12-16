@@ -8,6 +8,7 @@ table of what each file does.
 - [A game, from start to finish](#a-game-from-start-to-finish)
 - [Messages and requests](#messages-and-requests)
 - [What is stored, and for how long](#what-is-stored-and-for-how-long)
+- [The admin pages](#the-admin-pages)
 - [The dictionary](#the-dictionary)
 - [The browser side](#the-browser-side)
 - [How to change common things](#how-to-change-common-things)
@@ -129,6 +130,13 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `POST avatar` `{ avatar }` | For example `indigo-star`, or null for the default |
 | `GET push-key`, `POST push` `{ endpoint, on }`, `GET turns` | Turn alerts |
 
+| Admins only | |
+|---|---|
+| `GET admin/overview` | Totals, the last 30 days, places and devices, and the latest activity |
+| `GET admin/players?q=&order=&from=` | Everyone, a page at a time. `order` is `seen`, `joined`, `rating` or `games` |
+| `GET admin/player?name=` | One player's progress, devices and activity |
+| `GET admin/activity?name=&before=` | More activity, from before a time. Leave out `name` for everyone's |
+
 ## What is stored, and for how long
 
 **The Hub's database.** `src/migrations.js` has the exact columns.
@@ -140,6 +148,8 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `games` | Game that has started |
 | `sessions` | Signed-in browser. Holds a digest of the cookie, never the cookie itself |
 | `favourites`, `blocks`, `badges`, `push` | Favourite, block, badge earned, and device that gets alerts |
+| `devices` | Browser signed in to an account: its latest address, rough location, browser and system |
+| `activity` | Sign-up, sign-in, sign-out, visit or wrong password, with the address it came from |
 | `throttle` | Limit being counted, such as sign-in tries |
 
 **A Room** stores its game object. It deletes itself 30 days after the game ends, or if the game never starts, after a day
@@ -147,7 +157,23 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 
 **The `WORDS` store** holds `refused:word` entries for 120 days, and `added:word` entries until they are removed.
 
-Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days.
+Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices` and `activity` are deleted after 90 days.
+
+The privacy page, `privacyView()` in `public/js/app.js`, tells players all this. Change it whenever you change what is kept.
+
+## The admin pages
+
+`/admin` shows how the site is doing, and `/admin/player/NAME` shows one player's progress, devices and activity. Admins are
+the usernames in a private setting, which is never in the code:
+
+    npx wrangler secret put ADMINS      # then type the usernames, separated by commas
+
+The account has to exist first, because nobody can sign up with a name on the list. To try the pages on your computer, sign
+up, put `ADMINS=yourname` in a file called `.dev.vars` and start `npm run dev` again. Git ignores that file.
+
+The Worker describes each visitor (`src/visitor.js`) and passes that to the Hub, which writes it down (`src/activity.js`).
+A visit lasts while the site is open, and coming back within 30 minutes carries it on. `src/admin.js` does the adding up.
+The Hub checks for an admin on every request, and everyone else gets the same "Not found" as for a page that doesn't exist.
 
 ## The dictionary
 

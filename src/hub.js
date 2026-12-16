@@ -5,6 +5,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { validAvatar } from '../public/shared/avatars.js';
 import { LEVEL_NAMES, clockFor } from '../public/shared/options.js';
+import * as Activity from './activity.js';
+import * as Admin from './admin.js';
 import {
   SESSION_MS, checkPassword, checkUsername, digest, hashPassword, newToken, passwordMatches, sessionCookie, tokenFrom,
 } from './auth.js';
@@ -13,9 +15,11 @@ import { MIGRATIONS, migrate } from './migrations.js';
 import { periodBounds } from './periods.js';
 import { createKeys, pushRequest, validEndpoint } from './push.js';
 import { newRatings } from './rating.js';
+import { visitorFrom } from './visitor.js';
 
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 /** Something the player can put right. Its message is shown to them; any other error becomes a plain "went wrong". */
 class Problem extends Error {
@@ -28,6 +32,7 @@ export class Hub extends DurableObject {
     this.sql = ctx.storage.sql;
     this.lastInvite = new Map();
     this.periodCache = new Map();
+    this.admins = Admin.adminNames(env.ADMINS);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     const version = ctx.storage.kv.get('schema') ?? 0;
     if (version < MIGRATIONS.length) {
@@ -40,11 +45,11 @@ export class Hub extends DurableObject {
   /** The signed-in player for a cookie's token, or null. Ids are text everywhere outside the database. */
   async whoAmI(token) {
     if (!token) return null;
+    const session = await digest(token);
     const row = this.one(
-      'SELECT u.id, u.name, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?',
-      await digest(token), Date.now(),
+      'SELECT u.id, u.name, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?', session, Date.now(),
     );
-    return row ? { id: String(row.id), name: row.name, avatar: row.avatar } : null;
+    return row ? { id: String(row.id), name: row.name, avatar: row.avatar, session } : null;
   }
 
   /** Put a game on its players' lists. Safe to repeat. */
@@ -144,10 +149,12 @@ export class Hub extends DurableObject {
     if (key === 'POST signout') return this.signOut(request);
 
     const user = await this.whoAmI(tokenFrom(request));
-    if (key === 'GET me') return Response.json({ user: user && { name: user.name, avatar: user.avatar } });
+    if (user) this.noteSeen(user, request);
+    if (key === 'GET me') return Response.json({ user: user && this.me(user) });
     if (key === 'GET leaderboard') return Response.json(this.leaderboard(user, url.searchParams.get('period')));
     if (key === 'GET player') return Response.json(this.profile(user, url.searchParams.get('name') ?? ''));
     if (!user) throw new Problem('Sign in to do that.', 401);
+    if (key.startsWith('GET admin/') && this.isAdmin(user)) return this.adminPage(key.slice('GET admin/'.length), url.searchParams);
 
     switch (key) {
       case 'GET home': return Response.json(this.home(user));
@@ -168,6 +175,7 @@ export class Hub extends DurableObject {
     if (problem) throw new Problem(problem);
     const taken = () => new Problem(`The username ${name} is taken. Try another.`, 409);
     if (this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase())) throw taken();
+    if (this.admins.has(name.toLowerCase())) throw new Problem('That username is reserved. Try another.');
     this.spend(`signup|${address}`, 20, 60 * MINUTE, 'Too many new accounts from this connection. Try again in an hour.');
     const hash = await hashPassword(password);
     let row;
@@ -180,7 +188,7 @@ export class Hub extends DurableObject {
       if (String(error).includes('UNIQUE')) throw taken();
       throw error;
     }
-    return this.openSession(request, { id: row.id, name, avatar: null });
+    return this.openSession(request, { id: row.id, name, avatar: null }, 'signup');
   }
 
   /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection. */
@@ -194,23 +202,110 @@ export class Hub extends DurableObject {
     this.spend(`signin|${address}`, 100, 15 * MINUTE, tooMany);
     const user = this.one('SELECT id, name, avatar, password FROM users WHERE name_key = ?', name.toLowerCase());
     if (!user || !(await passwordMatches(password, user.password))) {
+      // Only for real accounts: people sometimes type their password in the wrong box
+      if (user) this.record(() => Activity.note(this.sql, 'signin-failed', user.id, null, visitorFrom(request), Date.now()));
       throw new Problem('That username and password do not match.', 401);
     }
     this.sql.exec('DELETE FROM throttle WHERE key = ?', key);
-    return this.openSession(request, user);
+    return this.openSession(request, user, 'signin');
   }
 
-  async openSession(request, { id: userId, name, avatar }) {
+  async openSession(request, { id: userId, name, avatar }, how) {
     const token = newToken();
+    const session = await digest(token);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?', userId, Date.now());
-    this.sql.exec('INSERT INTO sessions VALUES (?, ?, ?)', await digest(token), userId, Date.now() + SESSION_MS);
-    return Response.json({ user: { name, avatar } }, { headers: { 'Set-Cookie': sessionCookie(request, token) } });
+    this.sql.exec('INSERT INTO sessions VALUES (?, ?, ?)', session, userId, Date.now() + SESSION_MS);
+    this.record(() => {
+      const visitor = visitorFrom(request);
+      Activity.note(this.sql, how, userId, Activity.seen(this.sql, session, userId, visitor, Date.now()), visitor, Date.now());
+    });
+    return Response.json({ user: this.me({ name, avatar }) }, { headers: { 'Set-Cookie': sessionCookie(request, token) } });
   }
 
   async signOut(request) {
-    const token = tokenFrom(request);
-    if (token) this.sql.exec('DELETE FROM sessions WHERE token = ?', await digest(token));
+    const user = await this.whoAmI(tokenFrom(request));
+    if (user) {
+      const visitor = visitorFrom(request);
+      this.record(() => Activity.note(this.sql, 'signout', Number(user.id), this.deviceOf(user, visitor), visitor, Date.now()));
+      this.sql.exec('DELETE FROM sessions WHERE token = ?', user.session);
+    }
     return Response.json({}, { headers: { 'Set-Cookie': sessionCookie(request, null) } });
+  }
+
+  /** What a player is told about themselves. `admin` is only there for admins. */
+  me({ name, avatar }) { return { name, avatar, admin: this.isAdmin({ name }) || undefined }; }
+
+  // ---------------------------------------------------------------- devices and visits, and the admin pages
+
+  isAdmin(user) { return this.admins.has(user.name.toLowerCase()); }
+
+  /** Run something that writes down activity. If it fails, the player's request carries on regardless. */
+  record(write) {
+    try { write(); } catch (error) { console.error('activity not recorded', error); }
+    if (this.willTidy) return;
+    this.willTidy = true;
+    this.ctx.waitUntil(this.ctx.storage.getAlarm().then((at) => at === null && this.ctx.storage.setAlarm(Date.now() + DAY)));
+  }
+
+  /** Once a day, delete activity that is too old to keep. */
+  async alarm() {
+    this.willTidy = Activity.forget(this.sql, Date.now());
+    if (this.willTidy) await this.ctx.storage.setAlarm(Date.now() + DAY);
+  }
+
+  deviceOf(user, visitor) { return Activity.seen(this.sql, user.session, Number(user.id), visitor, Date.now()); }
+
+  noteSeen(user, request) {
+    this.record(() => {
+      const device = this.deviceOf(user, visitorFrom(request));
+      if (this.devicesHere().has(device)) Activity.stay(this.sql, device, Date.now());
+    });
+  }
+
+  /** Ids of the devices that have the site open now. */
+  devicesHere() { return new Set(this.sockets().map((s) => s.deserializeAttachment().device)); }
+
+  adminPage(page, params) {
+    const now = Date.now();
+    const when = { now, offset: Admin.readOffset(params.get('offset')) };
+    const before = Number(params.get('before')) || now + 1;
+    const name = params.get('name');
+    const row = name === null ? null : this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase());
+    if (name !== null && !row) throw new Problem('There is no player with that name.', 404);
+    const online = this.onlineIds();
+    const here = this.devicesHere();
+    const timeline = () => {
+      const found = Admin.timeline(this.sql, { id: row?.id, before });
+      // A visit is still going on if it is the latest one from a device that is here
+      const items = found.items.map((i) => ({ ...i, here: i.what === 'visit' && here.has(i.device) && this.isLatestVisit(i) }));
+      return { ...found, items };
+    };
+    const pages = {
+      overview: () => ({
+        ...Admin.overview(this.sql, when), online: [...online].map((id) => this.one('SELECT name, avatar FROM users WHERE id = ?', Number(id))).filter(Boolean),
+        playing: this.one('SELECT COUNT(*) AS n FROM games WHERE finished_at IS NULL').n, ...timeline(),
+      }),
+      activity: timeline,
+      players: () => {
+        const from = Math.max(0, Math.trunc(Number(params.get('from'))) || 0);
+        const found = Admin.players(this.sql, { query: params.get('q') ?? '', order: params.get('order') ?? 'seen', from });
+        return { ...found, players: found.players.map(({ id, ...p }) => ({ ...p, online: online.has(String(id)) })) };
+      },
+      player: () => {
+        if (!row) throw new Problem('There is no player with that name.', 404);
+        const details = Admin.player(this.sql, row.id, when);
+        return {
+          ...this.profile(null, name), ...details, ...timeline(), online: online.has(String(row.id)),
+          devices: details.devices.map((d) => ({ ...d, here: here.has(d.id) })),
+        };
+      },
+    };
+    if (!Object.hasOwn(pages, page)) throw new Problem('Not found.', 404);
+    return Response.json({ now, ...pages[page]() }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  isLatestVisit({ id, device }) {
+    return this.one("SELECT MAX(id) AS id FROM activity WHERE device_id = ? AND what = 'visit'", device).id === id;
   }
 
   /** Count one use of something limited, such as sign-in tries, and refuse once there have been too many. */
@@ -366,7 +461,7 @@ export class Hub extends DurableObject {
     if (avatar !== null && !validAvatar(avatar)) throw new Problem('Pick a colour and a picture or letter.');
     this.sql.exec('UPDATE users SET avatar = ? WHERE id = ?', avatar, Number(user.id));
     this.periodCache.clear();
-    return { user: { name: user.name, avatar } };
+    return { user: this.me({ name: user.name, avatar }) };
   }
 
   // ---------------------------------------------------------------- blocking
@@ -502,8 +597,14 @@ export class Hub extends DurableObject {
   // ---------------------------------------------------------------- live connection
 
   /** One socket per open tab. What we know about each is attached to it, so it survives the Hub being put to sleep. */
-  connect(request) {
+  async connect(request) {
     const user = { id: request.headers.get('x-user-id'), name: request.headers.get('x-user-name') };
+    const session = await digest(tokenFrom(request));
+    this.record(() => {
+      const visitor = visitorFrom(request);
+      user.device = this.deviceOf({ ...user, session }, visitor);
+      if (!this.devicesHere().has(user.device)) Activity.arrive(this.sql, user.device, Number(user.id), visitor, Date.now());
+    });
     const [client, server] = Object.values(new WebSocketPair());
     const wasOnline = this.onlineIds().has(user.id);
     this.ctx.acceptWebSocket(server, [user.id]);
@@ -540,6 +641,7 @@ export class Hub extends DurableObject {
     if (!me || me.closed) return;
     socket.serializeAttachment({ ...me, queue: 0, closed: true });
     if (me.queue) this.tellQueue(me.queue);
+    if (me.device && !this.devicesHere().has(me.device)) this.record(() => Activity.stay(this.sql, me.device, Date.now()));
     if (!this.onlineIds().has(me.id)) this.announce(me, false);
   }
 
