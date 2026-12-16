@@ -286,6 +286,10 @@ export class Hub extends DurableObject {
         playing: this.one('SELECT COUNT(*) AS n FROM games WHERE finished_at IS NULL').n, ...timeline(),
       }),
       activity: timeline,
+      matches: () => {
+        if (!row) throw new Problem('There is no player with that name.', 404);
+        return Admin.matches(this.sql, row.id, { before, result: params.get('result') });
+      },
       players: () => {
         const from = Math.max(0, Math.trunc(Number(params.get('from'))) || 0);
         const found = Admin.players(this.sql, { query: params.get('q') ?? '', order: params.get('order') ?? 'seen', from });
@@ -295,7 +299,7 @@ export class Hub extends DurableObject {
         if (!row) throw new Problem('There is no player with that name.', 404);
         const details = Admin.player(this.sql, row.id, when);
         return {
-          ...this.profile(null, name), ...details, ...timeline(), online: online.has(String(row.id)),
+          ...this.profile(null, name), ...details, ...timeline(), matches: Admin.matches(this.sql, row.id, { before }), online: online.has(String(row.id)),
           devices: details.devices.map((d) => ({ ...d, here: here.has(d.id) })),
         };
       },
@@ -629,6 +633,9 @@ export class Hub extends DurableObject {
       this.tellQueue(me.queue);
     } else if (message.type === 'invite') {
       this.invite(socket, me, message);
+    } else if (message.type === 'screen') {
+      socket.serializeAttachment({ ...me, screenAt: Date.now() });
+      this.record(() => Activity.watched(this.sql, Number(me.id), message, me.screenAt ?? null, Date.now()));
     }
   }
 

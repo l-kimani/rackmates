@@ -1,11 +1,13 @@
 // Author: l-kimani (https://github.com/l-kimani)
 // SPDX-License-Identifier: MIT
 
-// Keeps track of players' devices, sign-ins and visits, for the admin pages in src/admin.js.
+// Keeps track of players' devices, sign-ins, visits and screen time, for the admin pages in src/admin.js.
 // This includes addresses, so it is deleted after KEEP_ACTIVITY_DAYS. Change the privacy page if you record anything new.
 import { KEEP_ACTIVITY_DAYS } from '../public/shared/options.js';
 
 const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+const LONGEST_REPORT = 120; // seconds, as in public/js/screen-time.js
 const SAME_VISIT_MS = 30 * MINUTE; // coming back sooner than this carries on the same visit
 const DETAILS = ['ip', 'country', 'region', 'city', 'timezone', 'network', 'language', 'browser', 'version', 'system', 'kind'];
 
@@ -59,10 +61,26 @@ export function stay(sql, deviceId, now) {
   );
 }
 
+/**
+ * Add a browser's report of how long it was looked at, and how much of that was on a game's screen. The browser could say
+ * anything, so it never counts for more than the time since its last report (`since`, or null for the first).
+ */
+export function watched(sql, userId, { seconds, playing }, since, now) {
+  const most = since === null ? LONGEST_REPORT : Math.min(LONGEST_REPORT, Math.ceil((now - since) / 1000));
+  if (!Number.isInteger(seconds) || !Number.isInteger(playing) || seconds < 1 || playing < 0 || most < 1) return;
+  const time = Math.min(seconds, most);
+  sql.exec(
+    `INSERT INTO screen_time VALUES (?, ?, ?, ?)
+     ON CONFLICT (user_id, hour) DO UPDATE SET seconds = MIN(3600, seconds + excluded.seconds), playing = MIN(3600, playing + excluded.playing)`,
+    userId, Math.floor(now / HOUR), time, Math.min(playing, time),
+  );
+}
+
 /** Delete everything older than we said we would keep it. Returns whether there is still something to delete one day. */
 export function forget(sql, now) {
   const cutoff = now - KEEP_ACTIVITY_DAYS * 24 * 60 * MINUTE;
   sql.exec('DELETE FROM activity WHERE until < ?', cutoff);
   sql.exec('DELETE FROM devices WHERE last_at < ?', cutoff);
-  return !!one(sql, 'SELECT 1 AS yes FROM activity UNION ALL SELECT 1 FROM devices LIMIT 1');
+  sql.exec('DELETE FROM screen_time WHERE hour < ?', Math.floor(cutoff / HOUR));
+  return !!one(sql, 'SELECT 1 AS yes FROM activity UNION ALL SELECT 1 FROM devices UNION ALL SELECT 1 FROM screen_time LIMIT 1');
 }

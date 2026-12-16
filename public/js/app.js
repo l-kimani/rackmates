@@ -11,6 +11,7 @@ import { ratingChart } from './chart.js';
 import { confirmAction, duration, h, picker, plural, ratingChange, toast } from './dom.js';
 import { mark } from './icons.js';
 import { api, connect } from './net.js';
+import { trackScreenTime } from './screen-time.js';
 import { gameView } from './game-view.js';
 
 const main = document.getElementById('main');
@@ -684,7 +685,7 @@ function versusText(name, v) {
 
 // ---------------------------------------------------------------- privacy
 
-/** Has to match what the server really does: see src/activity.js, src/room.js and src/new-words.js. */
+/** Has to match what the server really does: see src/activity.js, public/js/screen-time.js, src/room.js and src/new-words.js. */
 function privacyView() {
   document.title = 'Privacy · Rackmates';
   const part = (title, ...items) => [h('h2', title), h('ul', items.map((text) => h('li', text)))];
@@ -698,8 +699,9 @@ function privacyView() {
       'When you create an account, sign in, sign out or visit, and when someone types the wrong password for your account.',
       'The internet address (IP address) you used, with the town, region, country, time zone and network it seems to belong to. It isn’t your exact location.',
       'The kind of device, system, browser and language you used.',
+      'How long you had Rackmates on your screen each hour, and how much of that was in a game.',
       'Who you’ve favourited and blocked, which games you’re in and who you’re playing.'),
-    h('p', `Addresses, devices and visits are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, fix problems and spot misuse.`),
+    h('p', `Addresses, devices, visits and screen time are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, fix problems and spot misuse.`),
     part('Kept to make the site work',
       'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies.',
       'Your password, scrambled so that nobody can read it.',
@@ -715,6 +717,7 @@ function privacyView() {
 try {
   const { user } = await api('me');
   if (user) signedIn(user);
+  trackScreenTime((time) => app.hub?.send({ type: 'screen', ...time }), () => document.body.classList.contains('in-game'));
   route();
 } catch (error) {
   drawHeader();

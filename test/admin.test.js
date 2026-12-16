@@ -5,8 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { KEEP_ACTIVITY_DAYS } from '../public/shared/options.js';
-import { arrive, forget, note, seen, stay } from '../src/activity.js';
-import { adminNames, overview, player, players, readOffset, startOfDay, timeline } from '../src/admin.js';
+import { HOUR, arrive, forget, note, seen, stay, watched } from '../src/activity.js';
+import { adminNames, matches, overview, player, players, readOffset, startOfDay, timeline } from '../src/admin.js';
 import { migrate } from '../src/migrations.js';
 import { describeAgent, setVisitor, visitorFrom, visitorOf } from '../src/visitor.js';
 
@@ -103,6 +103,25 @@ test('devices and activity are deleted once they are too old', () => {
   assert.equal(forget(sql, NOW + 200 * DAY), false);
 });
 
+test('screen time adds up by day, and a browser cannot claim more than has passed', () => {
+  const sql = open();
+  watched(sql, 1, { seconds: 120, playing: 100 }, null, NOW - DAY);
+  watched(sql, 1, { seconds: 60, playing: 0 }, null, NOW);
+  watched(sql, 1, { seconds: 120, playing: 120 }, NOW, NOW + 30_000); // only 30 seconds have gone by
+  watched(sql, 1, { seconds: 9999, playing: 9999 }, null, NOW + HOUR);
+  watched(sql, 2, { seconds: 10, playing: 50 }, null, NOW);
+  for (const odd of [{}, { seconds: 1.5, playing: 0 }, { seconds: -5, playing: 0 }, { seconds: 'x', playing: 0 }, { seconds: 5, playing: -1 }]) watched(sql, 3, odd, null, NOW);
+  const when = { now: NOW + HOUR, offset: 0 };
+  const { screen } = player(sql, 1, when);
+  assert.deepEqual([screen.days.slice(-3), screen.playing], [[0, 120, 210], 250]);
+  assert.deepEqual(overview(sql, when).days.screen.slice(-2), [120, 220]);
+  assert.deepEqual(players(sql, { order: 'time', now: NOW }).players.map((p) => [p.name, p.screen]), [['Ann', 330], ['Ben', 10], ['Cat', 0]]);
+  for (let k = 0; k < 40; k++) watched(sql, 3, { seconds: 120, playing: 0 }, null, NOW);
+  assert.equal(player(sql, 3, when).screen.days.at(-1), 3600); // an hour holds an hour, however many tabs are open
+  forget(sql, NOW + (KEEP_ACTIVITY_DAYS + 2) * DAY);
+  assert.deepEqual(rows(sql, 'SELECT * FROM screen_time'), []);
+});
+
 test('admins are listed by name, and nobody is one by default', () => {
   assert.deepEqual([...adminNames(undefined)], []);
   assert.deepEqual([...adminNames(' , ')], []);
@@ -154,6 +173,13 @@ test('the admin pages add everything up, and never send password hashes or sessi
   const second = timeline(sql, { before: first.items.at(-1).at, limit: 10 });
   assert.deepEqual([first.more, first.items.length, second.more, second.items.length], [true, 3, false, 4]);
 
-  const sent = JSON.stringify([front, players(sql, {}), ann, feed]);
+  const played = (options) => matches(sql, 1, { before: NOW + 1, ...options }).items.map((m) => [m.code, m.outcome, m.score, m.others.map((o) => o.name).join()]);
+  const [won, going] = [['AAAAAA', 'win', 200, 'Ben'], ['BBBBBB', null, null, 'Hard computer']];
+  assert.deepEqual(played(), [going, won]);
+  assert.deepEqual([played({ result: 'win' }), played({ result: 'playing' }), played({ result: 'loss' })], [[won], [going], []]);
+  assert.deepEqual(played({ result: 'constructor' }), [going, won]);
+  assert.deepEqual(matches(sql, 2, { before: NOW + 1 }).items.map((m) => [m.outcome, m.others[0].score]), [['loss', 200]]);
+
+  const sent = JSON.stringify([front, players(sql, {}), ann, feed, matches(sql, 1, { before: NOW + 1 })]);
   assert.ok(!/secret-hash|digest-/.test(sent));
 });
