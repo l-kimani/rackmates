@@ -37,3 +37,6 @@ export function clockFor(pace) {
 
 export const LEVEL_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 export const REACTIONS = ['👏 Nice one!', '😮 Wow!', '😅 Ouch!', '🤏 So close!', '🍀 Good luck!', '🤝 Good game!'];
+
+/** How long addresses, devices and visits are kept. The privacy page promises this, and src/activity.js does the deleting. */
+export const KEEP_ACTIVITY_DAYS = 90;

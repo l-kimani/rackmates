@@ -1,0 +1,221 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
+// The admin pages: /admin and /admin/player/NAME. Only loaded for admins, and the server checks every request again.
+import { avatar } from './avatar.js';
+import { ratingChart } from './chart.js';
+import { dailyChart, dayName } from './daily-chart.js';
+import { h, plural, toast } from './dom.js';
+import { api } from './net.js';
+import { KEEP_ACTIVITY_DAYS, clockFor } from '../shared/options.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const KINDS = { private: 'With friends', random: 'Random', computer: 'Computer' };
+const DEVICES = { phone: 'Phone', tablet: 'Tablet', computer: 'Computer' };
+
+// ---------------------------------------------------------------- words for things
+
+const countries = new Intl.DisplayNames(undefined, { type: 'region', fallback: 'code' });
+/** Cloudflare uses a few codes that aren't countries, such as T1 for the Tor network. */
+function countryName(code) {
+  if (!code) return 'Unknown';
+  if (code === 'T1') return 'Tor network';
+  try { return countries.of(code); } catch { return code; }
+}
+const place = (p) => [p.city, p.region !== p.city && p.region, p.country && countryName(p.country)].filter(Boolean).join(', ') || 'Unknown place';
+const deviceName = (d) => [d.browser, d.system && `on ${d.system}`].filter(Boolean).join(' ') || 'Unknown device';
+
+const clock = (at) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+/** "14:05", "Yesterday 14:05" or "12 Dec 14:05". */
+function moment(at) {
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
+  const words = days === 0 ? clock(at) : days === 1 ? `Yesterday ${clock(at)}`
+    : `${new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: days > 300 ? 'numeric' : undefined })} ${clock(at)}`;
+  return h('time', { datetime: new Date(at).toISOString(), title: new Date(at).toLocaleString() }, words);
+}
+function lasted(ms) {
+  const minutes = Math.round(ms / 60_000);
+  return minutes < 1 ? 'under a minute' : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+// ---------------------------------------------------------------- shared pieces
+
+const query = (page, values = {}) => `admin/${page}?${new URLSearchParams({ offset: -new Date().getTimezoneOffset(), ...values })}`;
+const link = (href, ...children) => h('a', { href, 'data-link': true }, ...children);
+const who = (p) => h('a.who', { href: `/admin/player/${p.name}`, 'data-link': true }, avatar(p, 'small'), h('span', p.name));
+const figures = (list) => h('dl.record', list.map(([value, label]) => h('div', h('dd', value), h('dt', label))));
+const table = (label, head, rows) => h('div.scroll', h('table', { 'aria-label': label },
+  h('thead', h('tr', head.map(([text, cls = '']) => h('th', { scope: 'col', class: cls }, text)))), h('tbody', rows)));
+
+/** A list that grows: `fetchMore(last)` gets the next items and whether there are more after them. */
+function growing(list, draw, { items, more }, fetchMore) {
+  const add = (found) => list.append(...found.map(draw));
+  add(items);
+  let last = items.at(-1);
+  const button = h('button.small', {
+    type: 'button', hidden: !more,
+    async onclick() {
+      button.disabled = true;
+      try {
+        const next = await fetchMore(last);
+        add(next.items);
+        last = next.items.at(-1) ?? last;
+        button.hidden = !next.more;
+      } catch (error) { toast(error.message); }
+      button.disabled = false;
+    },
+  }, 'Show more');
+  return button;
+}
+
+/** Sign-ins, visits and games, newest first. Names are left out on a player's own page. */
+function activityCard(first, name) {
+  const list = h('ul.activity');
+  const subject = (item) => (name ? null : [who(item), ' ']);
+  const say = {
+    signup: (i) => [subject(i), name ? 'Created the account' : 'created an account'],
+    signin: (i) => [subject(i), name ? 'Signed in' : 'signed in'],
+    'signin-failed': (i) => ['Someone typed the wrong password', !name && [' for ', who(i)]],
+    signout: (i) => [subject(i), name ? 'Signed out' : 'signed out'],
+    visit: (i) => [subject(i), name ? 'Visited' : 'visited', i.here ? ', and is still here' : ` for ${lasted(i.until - i.at)}`],
+    started: (i) => ['Game started: ', people(i)],
+    finished: (i) => ['Game finished: ', people(i)],
+  };
+  const people = (i) => i.players.map((p, k) => [k > 0 && ', ', p.computer ? p.name : link(`/admin/player/${p.name}`, p.name),
+    i.what === 'finished' && p.score !== null && p.score !== undefined && ` (${p.score})`]);
+  const about = (i) => (i.code ? [KINDS[i.game] ?? i.game, clockFor(i.pace)?.label, i.code]
+    : [i.device && deviceName(i), place(i), i.ip]).filter(Boolean).join(' · ');
+  const draw = (i) => h('li', { class: i.what === 'signin-failed' ? 'warn' : '' },
+    h('div.grow', h('div', say[i.what]?.(i) ?? i.what), h('div.muted', about(i))), moment(i.at));
+  const button = growing(list, draw, first, (last) => api(query('activity', { before: last.at, ...(name && { name }) })));
+  return h('section.card', h('h2', 'Activity'), first.items.length ? list : h('p.muted', 'Nothing yet.'), button,
+    h('p.muted', `Visits, sign-ins and addresses are deleted after ${KEEP_ACTIVITY_DAYS} days.`));
+}
+
+// ---------------------------------------------------------------- pages
+
+/** Fills `main`. Returns a function to call when leaving, so that a slow answer can't draw over the next screen. */
+export function adminView(main, name) {
+  let left = false;
+  const box = h('div.admin', h('p.loading', 'Loading…'));
+  main.replaceChildren(box);
+  document.title = 'Admin · Rackmates';
+  const load = async () => {
+    try {
+      const page = await api(query(name ? 'player' : 'overview', name && { name }));
+      if (!left) box.replaceChildren(...(name ? playerPage(page) : frontPage(page, load)).filter(Boolean));
+    } catch (error) {
+      if (!left) box.replaceChildren(h('section.card', h('p.problem', error.message), link(name ? '/admin' : '/', 'Back')));
+    }
+  };
+  load();
+  return () => { left = true; };
+}
+
+function frontPage(page, reload) {
+  const { totals, days, online, playing } = page;
+  const refresh = h('button.small', { type: 'button', onclick() { refresh.disabled = true; reload(); } }, 'Refresh');
+  const players = (n) => plural(n, 'player');
+  const games = (n) => plural(n, 'game');
+  return [
+    h('section.card',
+      h('div.row', h('h1', 'Admin'), h('span.grow'), h('span.muted', 'As of ', moment(page.now)), refresh),
+      figures([[totals.players, 'players'], [online.length, 'online now'], [totals.today, 'active today'], [totals.week, 'active in 7 days'],
+        [totals.month, 'active in 30 days'], [totals.joined, 'joined in 7 days'], [playing, 'games in progress'], [totals.finished, 'games finished in 7 days']]),
+      online.length > 0 && h('div.online', h('h2', 'Online now'), h('ul', online.map((p) => h('li', who(p)))))),
+    h('section.card', h('h2', 'Last 30 days'),
+      h('div.trio',
+        dailyChart('Active players', days.since, days.active, players),
+        dailyChart('New players', days.since, days.joined, players),
+        dailyChart('Games finished', days.since, days.finished, games)),
+      page.trackedSince > days.since && h('p.muted', `Activity has been recorded since ${dayName(page.trackedSince)}, so earlier days show no active players.`),
+      h('details', h('summary', 'Show as a table'), table('Each of the last 30 days',
+        [['Day'], ['Active players', 'num'], ['New players', 'num'], ['Games finished', 'num']],
+        days.active.map((n, i) => h('tr', h('td', dayName(days.since + i * DAY + DAY / 2)), [n, days.joined[i], days.finished[i]].map((v) => h('td.num', v)))).reverse()))),
+    playersCard(),
+    h('section.card', h('h2', 'Where and how people play'), h('p.muted', 'Devices used in the last 30 days.'),
+      h('div.shares',
+        shares('Players by country', page.countries, countryName), shares('Kind of device', page.kinds, (k) => DEVICES[k] ?? 'Unknown'),
+        shares('System', page.systems), shares('Browser', page.browsers))),
+    activityCard(page),
+  ];
+}
+
+/** Counts as labelled bars, the longest first. */
+function shares(title, list, say = (name) => name ?? 'Unknown') {
+  const most = Math.max(...list.map((s) => s.n));
+  return h('div', h('h3', title), list.length ? h('ul', list.map(({ name, n }) => {
+    const bar = h('i', { 'aria-hidden': 'true' });
+    bar.style.width = `${(n / most) * 100}%`;
+    return h('li', h('span', say(name)), h('b', n), bar);
+  })) : h('p.muted', 'Nothing yet.'));
+}
+
+const ORDERS = { seen: 'Last seen', joined: 'Newest', rating: 'Rating', games: 'Most games' };
+
+/** Everyone, with a search box. Typing waits a moment before asking, and only the latest answer is shown. */
+function playersCard() {
+  const body = h('div.stack');
+  const search = h('input', { type: 'search', placeholder: 'Find a player', 'aria-label': 'Find a player', maxlength: 16, autocapitalize: 'none', spellcheck: 'false', oninput: () => load(200) });
+  const order = h('select', { 'aria-label': 'Order', onchange: () => load() }, Object.entries(ORDERS).map(([value, text]) => h('option', { value }, text)));
+  const row = (p) => h('tr', h('th', { scope: 'row' }, who(p)),
+    h('td', p.online ? h('span.yours', 'Online') : p.lastSeen ? moment(p.lastSeen) : h('span.muted', 'Not yet')),
+    h('td', p.lastSeen ? place(p) : '–'), h('td', p.lastSeen ? deviceName(p) : '–'),
+    h('td.num', p.played), h('td.num', p.games ? p.rating : '–'), h('td', dayName(p.joined)));
+  let asked = 0;
+  async function load(wait = 0) {
+    const mine = ++asked;
+    await new Promise((done) => { setTimeout(done, wait); });
+    if (mine !== asked) return;
+    const values = { q: search.value.trim(), order: order.value };
+    let shown = 0;
+    const get = async () => {
+      const { players, more } = await api(query('players', { ...values, from: shown }));
+      shown += players.length;
+      return { items: players, more };
+    };
+    try {
+      const first = await get();
+      if (mine !== asked) return;
+      const rows = table('Players', [['Player'], ['Last seen'], ['Place'], ['Device'], ['Games', 'num'], ['Rating', 'num'], ['Joined']], []);
+      const button = growing(rows.querySelector('tbody'), row, first, get);
+      body.replaceChildren(...(first.items.length ? [rows, button] : [h('p.muted', 'No players match that.')]));
+    } catch (error) { if (mine === asked) body.replaceChildren(h('p.problem', error.message)); }
+  }
+  load();
+  return h('section.card', h('div.row', h('h2', 'Players'), h('span.grow'), h('div.find', search, order)), body);
+}
+
+function playerPage(page) {
+  const { player, kinds, devices, history, badges } = page;
+  document.title = `${player.name} · Admin · Rackmates`;
+  const share = (won, games) => (games ? `${Math.round((won / games) * 100)}%` : '–');
+  return [
+    h('section.card',
+      h('div.row', link('/admin', '← Admin')),
+      h('div.row', avatar(player, 'large'), h('div', h('h1', player.name), h('p.muted', page.online ? 'Online now' : devices.length ? ['Last seen ', moment(devices[0].last_at)] : 'Not seen yet',
+        ' · Joined ', dayName(page.joined))), h('span.grow'), link(`/player/${player.name}`, 'Public profile')),
+      figures([[player.rating, player.rank ? `rating, #${player.rank} overall` : 'starting rating'], [player.games, 'rated games'], [share(player.wins, player.games), 'rated games won'],
+        [page.playing, 'games in progress'], [page.activeDays, 'days active of the last 30'], [badges.length, 'badges'],
+        [page.fans, 'players favourited them'], [page.blockedBy, 'players blocked them']])),
+    h('section.card', h('h2', 'Progress'),
+      history.length ? ratingChart(player.name, history) : h('p.muted', 'No rated games yet.'),
+      kinds.length > 0 && table('Finished games by kind', [['Finished games'], ['Played', 'num'], ['Won', 'num'], ['Win rate', 'num'], ['Average score', 'num'], ['Best score', 'num']],
+        kinds.map((k) => h('tr', h('th', { scope: 'row' }, KINDS[k.kind] ?? k.kind), h('td.num', k.games), h('td.num', k.won), h('td.num', share(k.won, k.games)),
+          h('td.num', k.average ?? '–'), h('td.num', k.best ?? '–')))),
+      player.bestWord && h('p.muted', `Best word in a rated game: ${player.bestWord}, for ${player.bestWordScore}.`)),
+    h('section.card', h('h2', 'Devices'),
+      devices.length ? h('ul.devices', devices.map(deviceRow)) : h('p.muted', 'None yet. Devices are listed from the player’s next visit.'),
+      devices.length > 0 && h('p.muted', 'Places are worked out from the address, so they can be the wrong town, or anywhere at all for someone using a VPN.')),
+    activityCard(page, player.name),
+  ];
+}
+
+function deviceRow(d) {
+  const fact = (label, value) => value && h('div', h('dt', label), h('dd', value));
+  return h('li',
+    h('div.row', h('b', deviceName(d)), d.kind && h('span.muted', DEVICES[d.kind]), h('span.grow'),
+      d.here ? h('span.yours', 'Here now') : h('span.muted', d.signedIn ? 'Signed in' : 'Signed out')),
+    h('dl.facts', fact('IP address', d.ip), fact('Place', place(d)), fact('Network', d.network), fact('Time zone', d.timezone), fact('Language', d.language),
+      fact('Browser version', d.version), fact('First seen', moment(d.first_at)), fact('Last seen', moment(d.last_at))));
+}

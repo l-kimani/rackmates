@@ -29,6 +29,9 @@ To try a game alone, start one in the browser and fill the other seats with bots
 3. `npx wrangler kv namespace create WORDS`, then put the id it prints in `wrangler.jsonc` in place of the one there.
 4. `npm run deploy`. It prints the site's address, ending in `workers.dev`.
 
+5. To see the [admin pages](docs/how-it-works.md#the-admin-pages), sign up on your site, then run
+   `npx wrangler secret put ADMINS` and type your username.
+
 Run step 4 again after any change. Accounts and scores are kept.
 
 ## How it fits together
@@ -51,9 +54,11 @@ common things. This is what each file is for:
 | `public/shared/badges.js`, `src/badges.js` | What each badge is called, and the rules for earning it |
 | `public/js/motion.js`, `public/js/sound.js` | Movement and sounds. Movement is off for anyone who asks their device for less of it |
 | `src/room.js` | One per game: the board, the bag and the turn clock |
+| `src/visitor.js`, `src/activity.js` | Where visitors come from, and keeping track of devices and visits for 90 days |
+| `src/admin.js`, `public/js/admin.js`, `public/js/daily-chart.js` | The admin pages |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |
 | `src/dictionary.js`, `src/new-words.js` | Looking words up, and keeping track of refused ones |
-| `public/js/app.js` | Every page except the game: home, sign in, leaderboard and profiles |
+| `public/js/app.js` | Every page except the game: home, sign in, leaderboard, profiles and privacy |
 | `public/js/game-view.js` | The game screen |
 | `public/js/net.js`, `public/js/dom.js` | Talking to the server, and building the page |
 | `src/game.js` | The rules of a game, with no network or storage |
