@@ -1,3 +1,7 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
+// Usernames, passwords and staying signed in. Nothing here touches the database: the Hub does that.
 import { RegExpMatcher, englishDataset, englishRecommendedTransformers } from 'obscenity';
 
 const COOKIE = 'rackmates_session';
@@ -9,6 +13,7 @@ const ROUNDS = 100_000;
 const RESERVED = new Set(['admin', 'administrator', 'rackmates', 'moderator', 'support', 'system', 'official', 'you', 'computer']);
 const rude = new RegExpMatcher({ ...englishDataset.build(), ...englishRecommendedTransformers });
 
+/** What is wrong with a new username, in words for the player, or null if it is fine. */
 export function checkUsername(name) {
   if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{2,15}$/.test(name)) {
     return 'Usernames are 3 to 16 letters, numbers or underscores, starting with a letter.';
@@ -19,16 +24,19 @@ export function checkUsername(name) {
   return readings.some((r) => rude.hasMatch(r)) ? 'Please pick a different username. That one could offend people.' : null;
 }
 
+/** What is wrong with a new password, or null if it is fine. */
 export function checkPassword(password) {
   if (typeof password !== 'string' || password.length < 8) return 'Use a password of at least 8 characters.';
   return password.length > 200 ? 'That password is too long.' : null;
 }
 
+/** The form a password is saved in: rounds$salt$hash. */
 export async function hashPassword(password) {
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
   return `${ROUNDS}$${salt}$${await derive(password, salt, ROUNDS)}`;
 }
 
+/** Compares every character even after a mismatch, so the time taken gives nothing away. */
 export async function passwordMatches(password, stored) {
   const [rounds, salt, expected] = stored.split('$');
   const actual = await derive(password, salt, Number(rounds));
@@ -37,6 +45,7 @@ export async function passwordMatches(password, stored) {
   return diff === 0;
 }
 
+/** What goes in the player's cookie. Only its digest is saved, so a copy of the database can't be used to sign in. */
 export const newToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 
 export async function digest(text) {
@@ -48,6 +57,7 @@ export function tokenFrom(request) {
   return match ? match[1] : null;
 }
 
+/** The header that keeps a browser signed in. A null token signs it out. */
 export function sessionCookie(request, token) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
   const age = token ? SESSION_MS / 1000 : 0;

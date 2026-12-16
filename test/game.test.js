@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/game.js';

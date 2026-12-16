@@ -1,3 +1,8 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
+// The whole site apart from the game screen: which page to show, signing in, home, leaderboard and profiles.
+// Screens are functions that fill <main>. See docs/how-it-works.md for how they are kept up to date.
 import { BADGES } from '../shared/badges.js';
 import { CUSTOM, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
 import { alertState, turnOffAlerts, turnOnAlerts } from './alerts.js';
@@ -11,6 +16,7 @@ import { gameView } from './game-view.js';
 const main = document.getElementById('main');
 const header = document.getElementById('header');
 
+/** What every screen shares. The game screen is handed this too, which is why some functions are on it. */
 const app = {
   user: null,
   hub: null,
@@ -25,6 +31,7 @@ let reload = null; // fetches the current screen's data again
 
 // ---------------------------------------------------------------- routes
 
+/** Move to another page without loading the site again. Links with data-link come through here. */
 function go(path) {
   if (path !== location.pathname) history.pushState(null, '', path);
   route();
@@ -37,6 +44,7 @@ document.addEventListener('click', (event) => {
   go(link.getAttribute('href'));
 });
 
+/** Leave the current screen and show the one for this address. */
 function route() {
   leaveView?.();
   leaveView = null;
@@ -83,6 +91,7 @@ function drawHeader() {
 
 // ---------------------------------------------------------------- signing in
 
+/** Sign up or sign in. Opening a game link while signed out comes here first, then carries on to the game. */
 function authView(gameCode) {
   let mode = 'signup';
   const draw = (keep = {}) => {
@@ -138,6 +147,7 @@ function sampleBoard() {
     [...letters].map((ch, i) => (ch === '.' ? h('span') : h(`span.tile.p${owners[i]}`, ch))));
 }
 
+/** Open the live connection that says we are online and brings invitations and turns. */
 function signedIn(user) {
   app.user = user;
   app.hub?.close();
@@ -165,6 +175,7 @@ function signedOut() {
 
 // ---------------------------------------------------------------- live messages
 
+/** Messages that can arrive on any screen. */
 function fromHub(message) {
   if (message.type === 'queued') {
     if (!app.queue) return;
@@ -217,6 +228,7 @@ async function setFavourite(name, on) {
   try { useFavourites((await api('favourite', { name, on })).favourites); } catch (error) { toast(error.message); }
 }
 
+/** A star that adds or removes a favourite, then replaces itself with its new state. */
 function starButton(name) {
   const on = app.favourites.has(name.toLowerCase());
   const button = h('button.star', {
@@ -231,6 +243,7 @@ function starButton(name) {
   return button;
 }
 
+/** Start a private game and ask `invitees` to join. */
 async function newGame(invitees = [], pace = chosenPace(chosen.friends)) {
   if (!pace) return;
   try {
@@ -272,6 +285,7 @@ function inviteTo(name, code) {
   if (!app.hub?.send({ type: 'invite', to: name, code })) toast('You’re offline just now. Try again in a moment.');
 }
 
+/** Look for a random game. If the connection drops, signedIn() joins the queue again once it is back. */
 function startQueue(size) {
   app.queue = { size, waiting: 1, since: Date.now() };
   if (!app.hub.send({ type: 'queue', size })) toast('Reconnecting. We’ll look for players as soon as you’re back.');
@@ -340,6 +354,7 @@ function clockPicker(name, choice) {
 }
 const levels = Object.entries(LEVEL_NAMES);
 
+/** The Play panel, games in progress, favourites and your record. */
 async function homeView() {
   const playNow = h('section.card.now');
   const playing = h('section.card.playing', { hidden: true });
@@ -470,6 +485,7 @@ function gameInPlay(g) {
     link(`/game/${g.code}`, g.yourTurn ? 'Play' : 'Open'));
 }
 
+/** One person in a list, with whether they are online and a star. */
 function personRow(person, action) {
   return h('li',
     h('span.dot', { class: person.online ? 'on' : '', title: person.online ? 'Online' : 'Offline' }),
@@ -509,6 +525,7 @@ function recentGames(games, empty) {
 const BOARDS = [['all', 'All time'], ['month', 'This month'], ['week', 'This week']];
 let board = 'all';
 
+/** All time, this month or this week. The choice is remembered while the site is open. */
 async function leaderboardView() {
   const note = h('p.muted');
   const body = h('div.stack');
@@ -561,6 +578,7 @@ function startsAgain(until) {
   return hours <= 24 ? `in ${plural(hours, 'hour')}` : `in ${plural(Math.ceil(hours / 24), 'day')}`;
 }
 
+/** Anyone's profile. Your own also has sign out, your avatar and the people you've blocked. */
 async function playerView(name) {
   const box = h('div.profile', h('section.card', h('p.loading', 'Loading…')));
   main.replaceChildren(box);

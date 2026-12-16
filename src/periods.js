@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 /** When the current week (from Monday) or month started and will end, in UTC milliseconds. */
 export function periodBounds(period, now) {
   const [y, m, d] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];

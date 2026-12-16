@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Draws players' avatars, and the window where you change yours.
 import { COLOURS, PICTURES, avatarFor } from '../shared/avatars.js';
 import { ask, h } from './dom.js';

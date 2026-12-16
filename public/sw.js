@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Shows "your turn" notifications. The push itself is empty, so ask our own site what is new.
 self.addEventListener('push', (event) => event.waitUntil(show()));
 

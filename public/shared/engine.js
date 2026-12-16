@@ -1,9 +1,12 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Board rules shared by the server (authoritative) and the browser (live score preview).
 // The board is a 225-character string: "." empty, "A" a normal tile, "a" a blank standing in for A.
 
 export const SIZE = 15;
 export const RACK_SIZE = 7;
-export const CENTRE = 112;
+export const CENTRE = 112; // squares count from 0, left to right and top to bottom: row * 15 + column
 export const ALL_TILES_BONUS = 50;
 export const EMPTY_BOARD = '.'.repeat(SIZE * SIZE);
 
@@ -28,8 +31,10 @@ const PREMIUM_ROWS = [
   '..l...l.l...l..',
   'W..l...w...l..W',
 ];
+/** One character per square, like the board. The bottom half mirrors the top. */
 export const PREMIUMS = [...PREMIUM_ROWS, ...PREMIUM_ROWS.slice(0, 7).reverse()].join('');
 
+/** All 100 tiles, in order. */
 export function fullBag() {
   return Object.entries(COUNTS).flatMap(([letter, n]) => Array(n).fill(letter));
 }
@@ -44,6 +49,7 @@ const fail = (error) => ({ ok: false, error });
  * Check a placement and score it. Does not look words up in the dictionary.
  * @param {string} board
  * @param {{i:number, ch:string}[]} tiles  i = square index, ch = "A" or "a" (blank)
+ * @returns {{ok:true, words:{word, score, squares}[], usedAll:boolean, score:number}|{ok:false, error:string}}
  */
 export function evaluatePlay(board, tiles) {
   if (!tiles.length) return fail('Place at least one tile.');

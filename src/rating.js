@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Elo ratings. A game with more than two players counts as one match against each opponent.
 export const START_RATING = 1200;
 const LOWEST = 100;

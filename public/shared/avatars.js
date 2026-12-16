@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Avatars are saved as "colour-mark", such as "indigo-star" or "rose-M". Anyone who hasn't picked one gets one from their name.
 export const COLOURS = ['indigo', 'plum', 'rose', 'brick', 'ochre', 'forest', 'ocean', 'slate'];
 export const PICTURES = ['star', 'heart', 'moon', 'sun', 'bolt', 'leaf', 'crown', 'gem', 'drop', 'flower', 'cat', 'ghost', 'dots', 'stripes', 'checks'];

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Sounds, made on the spot so there is nothing to download. Browsers only allow them after the first tap or key press.
 const KEY = 'rackmates-sound';
 let on = true;

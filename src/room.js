@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // One Room per game. It owns the board, the bag and the turn clock, and is the only judge of moves.
 import { DurableObject } from 'cloudflare:workers';
 import { REACTIONS, clockFor } from '../public/shared/options.js';
@@ -19,6 +22,10 @@ const KEEP_FINISHED_MS = 30 * DAY;
 
 const random = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 
+/**
+ * Cloudflare can drop a Room from memory between messages and bring it back for the next one. Anything that matters is in
+ * `this.game`, which is saved after every change. Open sockets survive, and `lastReaction` and `refusedHere` may be lost.
+ */
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -44,6 +51,7 @@ export class Room extends DurableObject {
     return { summary: this.summary(), turn };
   }
 
+  /** Someone opened the game. The Worker has already checked who they are. If the game hasn't started, they take a seat. */
   async fetch(request) {
     const user = { id: request.headers.get('x-user-id'), name: request.headers.get('x-user-name'), avatar: request.headers.get('x-user-avatar') || null };
     const [client, server] = Object.values(new WebSocketPair());
@@ -71,6 +79,7 @@ export class Room extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  /** Every move and request from a player. Problems go back to them alone; changes go to everyone. */
   async webSocketMessage(socket, raw) {
     let message;
     try { message = typeof raw === 'string' && raw.length < 4000 && JSON.parse(raw); } catch { /* ignored below */ }
@@ -126,6 +135,7 @@ export class Room extends DurableObject {
     await this.report();
   }
 
+  /** Reactions are passed on but not saved. */
   react(id, reaction, now) {
     const seat = this.game.players.findIndex((p) => p.id === id);
     if (seat < 0 || !Number.isInteger(reaction) || !REACTIONS[reaction]) return;
@@ -134,6 +144,7 @@ export class Room extends DurableObject {
     for (const s of this.openSockets()) this.reply(s, { type: 'reaction', seat, reaction });
   }
 
+  /** Play the computer's turn. If anything goes wrong it passes, so a game can never get stuck. */
   computerMove(now) {
     const game = this.game;
     const player = game.players[game.current];
@@ -149,6 +160,7 @@ export class Room extends DurableObject {
   webSocketClose(socket) { this.broadcast(socket); }
   webSocketError(socket) { this.broadcast(socket); }
 
+  /** The one timer a Room has: a turn ran out, a computer is due to move, a report needs sending again, or it is time to tidy up. */
   async alarm() {
     const game = this.game;
     if (!game) return;
@@ -218,6 +230,7 @@ export class Room extends DurableObject {
     } catch (error) { console.error('turn not reported', error); }
   }
 
+  /** Send the result to the Hub, then show players their new ratings and badges. If it fails, the alarm tries again. */
   async reportFinish() {
     const { finishedAt, players, result, log } = this.game;
     if (this.game.reported) return;
@@ -258,6 +271,7 @@ export class Room extends DurableObject {
     return this.game.players.findIndex((p) => online.has(p.id));
   }
 
+  /** Send everyone their own view of the game. `except` is a socket that is closing. */
   broadcast(except) {
     if (!this.game) return;
     const online = this.onlineIds(except);

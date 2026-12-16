@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Plays real games against a running server. Start it with `npm run dev`, then `npm run test:e2e`.
 import assert from 'node:assert/strict';
 import { findPlay } from './bot.mjs';

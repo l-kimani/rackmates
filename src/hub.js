@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // One Hub for the whole site: accounts, favourites, who is online, random matching and the leaderboard.
 import { DurableObject } from 'cloudflare:workers';
 import { validAvatar } from '../public/shared/avatars.js';
@@ -14,6 +17,7 @@ import { newRatings } from './rating.js';
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MINUTE = 60_000;
 
+/** Something the player can put right. Its message is shown to them; any other error becomes a plain "went wrong". */
 class Problem extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
@@ -33,6 +37,7 @@ export class Hub extends DurableObject {
 
   // ---------------------------------------------------------------- called by the worker and by rooms
 
+  /** The signed-in player for a cookie's token, or null. Ids are text everywhere outside the database. */
   async whoAmI(token) {
     if (!token) return null;
     const row = this.one(
@@ -42,6 +47,7 @@ export class Hub extends DurableObject {
     return row ? { id: String(row.id), name: row.name, avatar: row.avatar } : null;
   }
 
+  /** Put a game on its players' lists. Safe to repeat. */
   gameStarted({ code, kind, pace, startedAt, playerIds, computers }) {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
@@ -61,6 +67,7 @@ export class Hub extends DurableObject {
     this.ctx.waitUntil(this.notify(Number(userId)));
   }
 
+  /** False if a block keeps this player apart from any of the others. */
   canPlayTogether(userId, otherIds) {
     const apart = this.keptApart(userId);
     return !otherIds.some((id) => apart.has(id));
@@ -176,6 +183,7 @@ export class Hub extends DurableObject {
     return this.openSession(request, { id: row.id, name, avatar: null });
   }
 
+  /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection. */
   async signIn(request, { name, password }, address) {
     if (typeof name !== 'string' || typeof password !== 'string' || password.length > 200) {
       throw new Problem('Enter your username and password.');
@@ -205,6 +213,7 @@ export class Hub extends DurableObject {
     return Response.json({}, { headers: { 'Set-Cookie': sessionCookie(request, null) } });
   }
 
+  /** Count one use of something limited, such as sign-in tries, and refuse once there have been too many. */
   spend(key, limit, windowMs, message) {
     const now = Date.now();
     this.sql.exec('DELETE FROM throttle WHERE resets_at < ?', now);
@@ -234,6 +243,7 @@ export class Hub extends DurableObject {
       .sort((a, b) => b.online - a.online);
   }
 
+  /** A player's current or finished games, with the ones waiting for them first. */
   gamesFor(id, finished, limit) {
     const games = this.all(
       `SELECT g.*, s.score, s.outcome, s.rating_change FROM seats s JOIN games g ON g.code = s.code
@@ -249,17 +259,20 @@ export class Hub extends DurableObject {
     }));
   }
 
+  /** Everyone else in a game, computers included. */
   opponents(code, id) {
     const people = this.all('SELECT u.name, u.avatar, s.score FROM seats s JOIN users u ON u.id = s.user_id WHERE s.code = ? AND s.user_id != ?', code, id);
     const computers = JSON.parse(this.one('SELECT computers FROM games WHERE code = ?', code)?.computers ?? '[]');
     return [...people, ...computers.map((c) => ({ ...c, computer: true }))];
   }
 
+  /** Slow games waiting for this player. The service worker asks for these when a push arrives. */
   turnsFor(id) {
     return this.all('SELECT g.code FROM seats s JOIN games g ON g.code = s.code WHERE s.user_id = ? AND g.turn_user = ? AND g.finished_at IS NULL LIMIT 10', id, id)
       .map(({ code }) => ({ code, against: this.opponents(code, id).map((o) => o.name) }));
   }
 
+  /** The all-time board. `you` is there even when you are outside the top 50. */
   leaderboard(user, period) {
     if (period === 'week' || period === 'month') return this.periodBoard(user, period);
     const mine = user && this.one('SELECT * FROM users WHERE id = ?', Number(user.id));
@@ -358,6 +371,7 @@ export class Hub extends DurableObject {
 
   // ---------------------------------------------------------------- blocking
 
+  /** Blocking also removes each from the other's favourites, which is why both lists are returned. */
   setBlock(user, { name, on }) {
     const target = typeof name === 'string' && this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase());
     if (!target) throw new Problem('There is no player with that name.', 404);
@@ -416,6 +430,7 @@ export class Hub extends DurableObject {
     return {};
   }
 
+  /** Wake all of a player's devices, and forget any whose push service says they are gone. */
   async notify(userId) {
     const devices = this.all('SELECT endpoint, site FROM push WHERE user_id = ?', userId);
     if (!devices.length) return;
@@ -453,6 +468,7 @@ export class Hub extends DurableObject {
     return new Set(this.all('SELECT favourite_id AS id FROM favourites WHERE user_id = ?', Number(user.id)).map((r) => r.id));
   }
 
+  /** The parts of a user that anyone may see. Never send a whole row: it has the password hash in it. */
   card(u) {
     return {
       name: u.name, avatar: u.avatar, rating: u.rating, games: u.games, wins: u.wins, ties: u.ties, losses: u.games - u.wins - u.ties,
@@ -460,6 +476,7 @@ export class Hub extends DurableObject {
     };
   }
 
+  /** A game someone asked for: private, or against a computer. Random games come from match(). */
   startRoom(user, { pace = 'turn', computer }) {
     if (!clockFor(pace)) throw new Problem('Choose a clock for this game.');
     if (computer !== undefined && !Object.hasOwn(LEVEL_NAMES, computer)) throw new Problem('Choose easy, medium or hard.');
@@ -467,6 +484,7 @@ export class Hub extends DurableObject {
     return this.createRoom(computer ? 'computer' : 'private', [user], { pace, computers: computer ? [computer] : [] });
   }
 
+  /** Make a game under a new code and return the code. */
   async createRoom(kind, players, { pace = 'turn', computers = [] } = {}) {
     const seated = players.map(({ id, name }) => ({ id, name, avatar: this.one('SELECT avatar FROM users WHERE id = ?', Number(id))?.avatar }));
     for (let tries = 0; tries < 5; tries++) {
@@ -483,6 +501,7 @@ export class Hub extends DurableObject {
 
   // ---------------------------------------------------------------- live connection
 
+  /** One socket per open tab. What we know about each is attached to it, so it survives the Hub being put to sleep. */
   connect(request) {
     const user = { id: request.headers.get('x-user-id'), name: request.headers.get('x-user-name') };
     const [client, server] = Object.values(new WebSocketPair());
@@ -515,6 +534,7 @@ export class Hub extends DurableObject {
   webSocketClose(socket) { this.gone(socket); }
   webSocketError(socket) { this.gone(socket); }
 
+  /** A tab closed. The player only goes offline when it was their last one. */
   gone(socket) {
     const me = socket.deserializeAttachment();
     if (!me || me.closed) return;
@@ -523,6 +543,7 @@ export class Hub extends DurableObject {
     if (!this.onlineIds().has(me.id)) this.announce(me, false);
   }
 
+  /** Open sockets: everyone's, or one player's if given their id. */
   sockets(tag) {
     return this.ctx.getWebSockets(tag).filter((s) => s.readyState === WebSocket.OPEN && !s.deserializeAttachment()?.closed);
   }
@@ -545,6 +566,7 @@ export class Hub extends DurableObject {
     return [...people.values()];
   }
 
+  /** Start a random game if enough people are waiting, otherwise tell them how many there are. */
   async match(size) {
     const group = this.compatible(this.waiting(size), size);
     if (!group) { this.tellQueue(size); return; }
@@ -576,6 +598,7 @@ export class Hub extends DurableObject {
     return null;
   }
 
+  /** Tell everyone waiting for this size how many are here. */
   tellQueue(size) {
     const people = this.waiting(size);
     // Never claim the table is full: if two people are kept apart by a block, it still needs someone else.
@@ -583,6 +606,7 @@ export class Hub extends DurableObject {
     for (const p of people) for (const s of p.sockets) send(s, { type: 'queued', size, waiting });
   }
 
+  /** Pass on an invitation. Pressing Invite twice within ten seconds sends only one. */
   invite(socket, me, { to, code }) {
     if (typeof to !== 'string' || !/^[A-HJ-NP-Z2-9]{6}$/.test(code)) return;
     const target = this.one('SELECT id, name FROM users WHERE name_key = ?', to.toLowerCase());

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Fill seats with bots so you can try a game alone: node test/bots.mjs GAMECODE 2
 import { findPlay } from './bot.mjs';
 

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_BOARD, PREMIUMS, SIZE, evaluatePlay, fullBag } from '../public/shared/engine.js';

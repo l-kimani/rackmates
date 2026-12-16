@@ -33,6 +33,9 @@ Run step 4 again after any change. Accounts and scores are kept.
 
 ## How it fits together
 
+[How Rackmates works](docs/how-it-works.md) explains how the parts talk to each other, what is stored, and how to change
+common things. This is what each file is for:
+
 | Where | What it does |
 |---|---|
 | `public/` | The website. `shared/engine.js` holds the board rules used by both browser and server |
@@ -48,6 +51,11 @@ Run step 4 again after any change. Accounts and scores are kept.
 | `public/shared/badges.js`, `src/badges.js` | What each badge is called, and the rules for earning it |
 | `public/js/motion.js`, `public/js/sound.js` | Movement and sounds. Movement is off for anyone who asks their device for less of it |
 | `src/room.js` | One per game: the board, the bag and the turn clock |
+| `src/auth.js` | Checks usernames and passwords, and keeps people signed in |
+| `src/dictionary.js`, `src/new-words.js` | Looking words up, and keeping track of refused ones |
+| `public/js/app.js` | Every page except the game: home, sign in, leaderboard and profiles |
+| `public/js/game-view.js` | The game screen |
+| `public/js/net.js`, `public/js/dom.js` | Talking to the server, and building the page |
 | `src/game.js` | The rules of a game, with no network or storage |
 | `data/words.txt` | The public domain ENABLE word list (2 to 15 letters) |
 | `data/more-words.txt` | Newer words and British spellings ENABLE lacks, taken from the open SCOWL list by `scripts/find-extra-words.mjs`, less those in `data/not-words.txt`. SCOWL's licence, which has to stay with it, is in `data/SCOWL-copyright.txt` |
@@ -62,7 +70,9 @@ To add words, put them in `data/extra-words.txt` and run `npm run words`. That r
 allowed word), `common.bin` (everyday words, for the easier computers) and `computer-avoids.json` (rude words
 the computer won't play).
 
-## Licence
+## Author and licence
+
+Rackmates is made by [l-kimani](https://github.com/l-kimani).
 
 The code is under the [MIT licence](LICENSE). Some files come from elsewhere and keep their own terms:
 

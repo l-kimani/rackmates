@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // "It's your turn" notifications through each browser's own push service. The message itself is empty:
 // the player's browser wakes up and asks us what is new, so nothing about a game passes through anyone else.
 const HOSTS = [/^fcm\.googleapis\.com$/, /^[a-z0-9.-]+\.push\.services\.mozilla\.com$/, /^[a-z0-9.-]+\.push\.apple\.com$/, /^[a-z0-9.-]+\.notify\.windows\.com$/];
@@ -11,6 +14,7 @@ export function validEndpoint(endpoint) {
   } catch { return false; }
 }
 
+/** The site's own key pair, made once and kept by the Hub. Push services use it to tell that alerts come from us. */
 export async function createKeys() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   return {
@@ -19,6 +23,7 @@ export async function createKeys() {
   };
 }
 
+/** A signed, empty push (the VAPID standard, RFC 8292). `site` tells the push service who to contact about problems. */
 export async function pushRequest(endpoint, keys, site, now = Date.now()) {
   const encode = (value) => base64url(new TextEncoder().encode(JSON.stringify(value)));
   const claims = { aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 60 * 60, sub: site };

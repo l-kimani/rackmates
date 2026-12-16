@@ -1,4 +1,8 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Reads the word graphs made by scripts/build-dictionary.mjs. See there for the format.
+// `group` is where a set of possible next letters starts, and an entry is one of those letters.
 export function openDictionary(buffer) {
   const entries = new Uint32Array(buffer);
   const root = entries[0];

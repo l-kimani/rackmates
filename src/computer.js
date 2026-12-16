@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // The computer player: finds every legal play with its tiles, then picks one to suit its level.
 import { CENTRE, PREMIUMS, RACK_SIZE, SIZE, VALUES, evaluatePlay } from '../public/shared/engine.js';
 
@@ -23,6 +26,17 @@ export function chooseMove({ board, rack, bag, level }, { all, common, avoid }, 
   return { type: 'pass' };
 }
 
+/**
+ * Try every legal play and keep the one `prefer` likes most.
+ *
+ * For each row and column, start at each square and walk along it and the word graph together, so only letters that
+ * can still become a word are tried. Crossing words are worked out first, in crossChecks, which makes checking one a
+ * single lookup.
+ * @param lexicon  words it may choose to play
+ * @param referee  words that are allowed, used for the crossing words it makes
+ * @param {{prefer:(score:number) => number, longest?:number, avoid?:Set<string>}} options
+ * @returns {{tiles, score, worth}|null}
+ */
 export function bestPlay(board, rack, lexicon, referee, { prefer, longest = SIZE, avoid = new Set() }) {
   const letters = new Uint8Array(SIZE * SIZE); // 0 empty, else 1-26
   const values = new Uint8Array(SIZE * SIZE);
@@ -56,6 +70,8 @@ export function bestPlay(board, rack, lexicon, referee, { prefer, longest = SIZE
         while (reach < SIZE && !touches(reach)) { reach++; gap++; }
         if (reach === SIZE || gap >= rack.length) continue;
 
+        // Carry the word on to square k. `group` is where we are in the word graph, `touched` whether it joins the board yet,
+        // `sum` and `times` the word's points and multiplier so far, and `crosses` the points from crossing words.
         const extend = (k, group, touched, sum, times, crosses) => {
           if (k === SIZE || k - start >= longest || !group || ++steps > MAX_STEPS) return;
           const i = at(k);
@@ -101,6 +117,7 @@ export function bestPlay(board, rack, lexicon, referee, { prefer, longest = SIZE
   }
   return best;
 
+  /** Keep this play if it is the best so far. Rude words are checked last, because it is slow and rarely needed. */
   function consider(sum, times, crosses) {
     const score = sum * times + crosses + (squares.length === RACK_SIZE ? 50 : 0);
     const worth = prefer(score);

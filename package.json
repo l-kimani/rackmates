@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
+  "author": "l-kimani (https://github.com/l-kimani)",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Front door: checks where a request came from, then hands it to the Hub (accounts, matching,
 // leaderboard) or to the Room that owns one game. Static files are served before this runs.
 import { tokenFrom } from './auth.js';
@@ -5,6 +8,7 @@ import { tokenFrom } from './auth.js';
 export { Hub } from './hub.js';
 export { Room } from './room.js';
 
+// No I, O, 0 or 1, which are easy to mix up when read out
 export const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
 
 export default {
@@ -31,6 +35,7 @@ export default {
     else return new Response('Not found', { status: 404 });
 
     if (!user) return refuseSocket(4401, 'Sign in to play.');
+    // The Hub and Rooms trust these headers, so they are always set here, over anything the browser sent.
     const forwarded = new Request(request);
     forwarded.headers.set('x-user-id', user.id);
     forwarded.headers.set('x-user-name', user.name);

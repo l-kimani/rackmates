@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Pure game state machine: no network, no storage, no clock of its own. Every function mutates `game`
 // and returns { ok: true } or { ok: false, error }.
 import {
@@ -14,6 +17,7 @@ export const paceOf = (game) => clockFor(game.pace ?? 'turn');
 const ok = { ok: true };
 const fail = (error) => ({ ok: false, error });
 
+/** A game nobody has joined yet. This object is the whole game: a Room saves it and sends each player their view of it. */
 export function newGame({ code, kind, pace = 'turn', now }) {
   return {
     code,
@@ -26,15 +30,16 @@ export function newGame({ code, kind, pace = 'turn', now }) {
     owners: EMPTY_BOARD, // seat number of whoever played each tile
     bag: [],
     turn: 0, // counts up for the whole game, so stale moves can be rejected
-    current: 0,
+    current: 0, // seat whose turn it is
     turnStartedAt: null,
-    deadline: null,
-    scoreless: 0,
-    log: [],
-    result: null,
+    deadline: null, // when the current turn runs out
+    scoreless: 0, // turns in a row without points
+    log: [], // every turn so far, oldest first
+    result: null, // set by finish()
   };
 }
 
+/** Safe to call again for someone who already has a seat. */
 export function addPlayer(game, { id, name, avatar, computer }) {
   if (game.players.some((p) => p.id === id)) return ok;
   if (game.status !== 'waiting') return fail('This game has already started.');
@@ -45,6 +50,7 @@ export function addPlayer(game, { id, name, avatar, computer }) {
   return ok;
 }
 
+/** Computers sit in `players` like anyone else. `computer` holds their level, and is undefined for people. */
 export function addComputer(game, level) {
   if (!Object.hasOwn(LEVELS, level)) return fail('Choose easy, medium or hard.');
   const same = game.players.filter((p) => p.computer === level).length;
@@ -54,12 +60,14 @@ export function addComputer(game, level) {
   });
 }
 
+/** Give up a seat before the game starts. Afterwards, see `resign`. */
 export function removeWaiting(game, id) {
   if (game.status !== 'waiting') return fail('This game has already started.');
   game.players = game.players.filter((p) => p.id !== id);
   return ok;
 }
 
+/** Seats are shuffled, so the host doesn't always go first. `random` is passed in so tests can repeat a game. */
 export function startGame(game, now, random) {
   if (game.status !== 'waiting') return fail('This game has already started.');
   if (game.players.length < 2) return fail('You need at least two players to start.');
@@ -74,6 +82,12 @@ export function startGame(game, now, random) {
   return ok;
 }
 
+/**
+ * Lay tiles as a turn. Nothing changes unless the whole move is allowed.
+ * @param {{i:number, ch:string}[]} tiles  as for evaluatePlay
+ * @param {(word:string) => boolean} isWord
+ * @returns {{ok:boolean, error?:string, refused?:string[]}} `refused` lists the words that are not in the dictionary
+ */
 export function play(game, id, tiles, now, isWord) {
   const turn = myTurn(game, id);
   if (!turn.ok) return turn;
@@ -117,6 +131,7 @@ export function play(game, id, tiles, now, isWord) {
   return ok;
 }
 
+/** Swap tiles as a turn. New ones are drawn before the old go back, so you can't draw your own again. */
 export function exchange(game, id, letters, now, random) {
   const turn = myTurn(game, id);
   if (!turn.ok) return turn;
@@ -158,6 +173,7 @@ export function timeOut(game, now) {
   return scorelessTurn(game, now);
 }
 
+/** Leave a game that has started. Allowed at any time, not only on your turn. */
 export function resign(game, id, now) {
   if (game.status !== 'playing') return fail('This game is not being played.');
   const seat = game.players.findIndex((p) => p.id === id);
@@ -201,6 +217,7 @@ export function viewFor(game, id, online = new Set()) {
 
 // ---------------------------------------------------------------- internals
 
+/** The player whose move this is, or why they can't make one. */
 function myTurn(game, id) {
   if (game.status !== 'playing') return fail('This game is not being played.');
   const seat = game.players.findIndex((p) => p.id === id);
@@ -209,6 +226,7 @@ function myTurn(game, id) {
   return { ok: true, seat, player: game.players[seat] };
 }
 
+/** The rack without these letters ("?" for a blank), or null if it doesn't hold them all. */
 function takeFromRack(rack, letters) {
   const left = [...rack];
   for (const letter of letters) {
@@ -224,6 +242,7 @@ function draw(game, player) {
   if (need > 0) player.rack.push(...game.bag.splice(0, need));
 }
 
+/** Passes, swaps and missed turns. Enough of them in a row ends the game. */
 function scorelessTurn(game, now) {
   game.scoreless += 1;
   const active = game.players.filter((p) => p.active).length;
@@ -232,11 +251,13 @@ function scorelessTurn(game, now) {
   return ok;
 }
 
+/** The deadline is this turn's time, or whatever the player has left for the whole game. */
 function startClock(game, now) {
   game.turnStartedAt = now;
   game.deadline = now + (paceOf(game).perTurn ?? game.players[game.current].clock);
 }
 
+/** Take the time used off the mover's allowance, then skip to the next player still in the game. */
 function nextTurn(game, now) {
   const mover = game.players[game.current];
   if (paceOf(game).perGame) mover.clock = Math.max(0, mover.clock - (now - game.turnStartedAt));
@@ -246,6 +267,7 @@ function nextTurn(game, now) {
   startClock(game, now);
 }
 
+/** Put a player out, whether they left or ran out of time. Their score stays, but they can't win. */
 function dropOut(game, seat, now) {
   game.players[seat].active = false;
   const left = game.players.filter((p) => p.active);
@@ -254,6 +276,7 @@ function dropOut(game, seat, now) {
   else if (seat === game.current) nextTurn(game, now);
 }
 
+/** End the game: settle the leftover tiles and find who won. `outSeat` is whoever played their last tile, if anyone did. */
 function finish(game, reason, outSeat = -1) {
   const active = game.players.filter((p) => p.active);
   const adjustments = game.players.map(() => 0);
@@ -279,6 +302,7 @@ function finish(game, reason, outSeat = -1) {
   };
 }
 
+/** Fisher-Yates, in place. */
 function shuffle(list, random) {
   for (let i = list.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));

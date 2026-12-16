@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // The same word data the server uses, loaded for tests.
 import { readFileSync } from 'node:fs';
 import { openDictionary } from '../src/dictionary.js';

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // A rating line: one point per rated game, with a crosshair, keyboard access and a table.
 import { h, ratingChange, svg } from './dom.js';
 

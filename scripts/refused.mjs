@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Looks after words players tried that the game refused.
 //   npm run refused                     list the ones nobody has decided on, with their Wiktionary meanings
 //   npm run refused -- add floofy ...   accept words: they work in live games within about a minute, with no deploy

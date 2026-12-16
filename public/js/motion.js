@@ -1,9 +1,14 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Movement. Everything here does nothing for people who ask their device for less motion, or while the page is hidden.
 import { h } from './dom.js';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** Whether to skip movement just now. */
 export const still = () => calm.matches || document.hidden;
 
+/** Play one animation. Returns null if movement is off, so callers must not rely on it finishing. */
 export function move(el, frames, options) {
   if (!el || still()) return null;
   return el.animate(frames, { easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'backwards', ...options });
@@ -21,18 +26,21 @@ export function count(from, to, show, ms = 600) {
   requestAnimationFrame(step);
 }
 
+/** A tile landing on the board. */
 export const drop = (el, delay) => move(el, [
   { transform: 'translateY(-26px) scale(1.5)', opacity: 0, zIndex: 5 },
   { transform: 'translateY(2px) scale(.96)', opacity: 1, zIndex: 5, offset: 0.75 },
   { transform: 'none', opacity: 1, zIndex: 5 },
 ], { duration: 300, delay });
 
+/** A word lighting up in its player's colour. */
 export const glow = (el, delay) => move(el, [
   { filter: 'none', boxShadow: '0 0 0 0 transparent', zIndex: 2 },
   { filter: 'brightness(1.14)', boxShadow: '0 0 0 3px var(--p), 0 0 18px 3px var(--p)', zIndex: 2, offset: 0.25 },
   { filter: 'none', boxShadow: '0 0 0 0 transparent', zIndex: 2 },
 ], { duration: 1300, delay, easing: 'ease-out', fill: 'none' });
 
+/** A quick "no", for a refused word. */
 export const shake = (el) => move(el, [0, -5, 5, -4, 4, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 320, easing: 'linear' });
 
 /** Points floating up from where a word was played. */

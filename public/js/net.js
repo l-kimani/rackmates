@@ -1,3 +1,9 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
+// Talking to the server: single requests, and sockets that stay open.
+
+/** Ask the server something: a POST if there is a body, otherwise a GET. Errors have a message fit to show the player. */
 export async function api(path, body) {
   let response;
   try {

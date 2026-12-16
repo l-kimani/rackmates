@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Finds good words the main list is missing, from SCOWL (an open list), and saves them in data/more-words.txt.
 // Anything in data/not-words.txt is left out: misspellings, names and phrases spotted by reading through the result.
 // Run: node scripts/find-extra-words.mjs, then: npm run words

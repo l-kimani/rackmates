@@ -1,0 +1,193 @@
+# How Rackmates works
+
+Start here if you want to change something. The [README](../README.md) covers running, testing and deploying, and has a
+table of what each file does.
+
+- [The big picture](#the-big-picture)
+- [What happens when you play a word](#what-happens-when-you-play-a-word)
+- [A game, from start to finish](#a-game-from-start-to-finish)
+- [Messages and requests](#messages-and-requests)
+- [What is stored, and for how long](#what-is-stored-and-for-how-long)
+- [The dictionary](#the-dictionary)
+- [The browser side](#the-browser-side)
+- [How to change common things](#how-to-change-common-things)
+
+## The big picture
+
+Everything runs on Cloudflare. The website is plain files with no build step, and the server is one Worker with two kinds
+of [Durable Object](https://developers.cloudflare.com/durable-objects/), which are small servers with their own storage.
+
+```mermaid
+flowchart LR
+  B[Browser] -->|pages, scripts, styles| P[public/]
+  B -->|/api and /ws| W[Worker<br>src/worker.js]
+  W -->|accounts, matching,<br>leaderboards| H[(Hub<br>one for the whole site)]
+  W -->|moves| R[(Room<br>one for each game)]
+  H -->|creates| R
+  R -->|start, turn and result| H
+  R -->|refused words| K[(WORDS store)]
+```
+
+- **The Worker** is the front door. It turns away requests from other sites, works out who is signed in and passes the
+  request on.
+- **The Hub** knows about people: accounts, favourites, blocks, who is online, the queue for random games, ratings,
+  badges and leaderboards. There is exactly one.
+- **A Room** knows about one game: the board, the bag, everyone's tiles and the clock. Its name is the six-character
+  game code.
+
+The server never trusts the browser. The browser works out a score so you can see it before you play, but the Room checks
+the tiles, the placing, the words and the score again. Other players' tiles are never sent until the game is over.
+
+## What happens when you play a word
+
+1. `submit()` in `public/js/game-view.js` sends `{ type: 'play', turn, tiles }` down the game's WebSocket.
+2. `webSocketMessage()` in `src/room.js` checks that `turn` is still the current turn, so a late or repeated move does
+   nothing.
+3. `play()` in `src/game.js` checks it is your turn and that you hold those tiles. `evaluatePlay()` in
+   `public/shared/engine.js` checks where they were put and works out the score.
+4. Every word made is looked up. If one isn't in the dictionary, the Room checks whether it has been accepted since the
+   last deploy. If not, you get a `refused` message and the word is noted for someone to look at later.
+5. Otherwise the Room saves the game, sets an alarm for the next deadline and sends everyone a new `state`. Each player's
+   copy has only their own tiles in it.
+6. Each browser redraws from that state, then `animate()` acts out what changed.
+
+Computer players use the same path. When it is a computer's turn, the alarm goes off after a second or two and
+`chooseMove()` in `src/computer.js` picks a move, which goes through the same `play()`.
+
+## A game, from start to finish
+
+A game is one plain object. `newGame()` in `src/game.js` lists its fields.
+
+| Status | What is going on |
+|---|---|
+| `waiting` | Private games only. Up to four people or computers take seats until the host starts it. The host is the first seated player who is online |
+| `playing` | Someone's turn. `current` is their seat and `deadline` is when their time runs out |
+| `finished` | `result` says who won and why |
+
+A game ends in one of three ways, kept in `result.reason`:
+
+- `out`: the bag is empty and someone played their last tile. They gain the value of everyone else's leftover tiles.
+- `stalled`: nobody scored for six turns in a row, or two rounds if that is longer. Everyone loses the value of their own
+  leftover tiles.
+- `forfeit`: not enough people are left to carry on.
+
+**Clocks.** `perTurn` clocks start again every turn, and missing several in a row puts you out. `perGame` clocks are your
+allowance for the whole game, and running out puts you out at once. In `slow` games people come and go, so the Room tells
+the Hub whose turn it is and the Hub sends them an alert.
+
+**Ratings.** A game counts if no computer played and at least two people played a word. The Room reports the result to the
+Hub, which updates everyone's record in one go. If the report fails, the Room's alarm tries again. The Hub ignores repeats.
+
+## Messages and requests
+
+### The game socket, `/ws/game/CODE`
+
+| Browser to Room | |
+|---|---|
+| `play` `{ turn, tiles: [{ i, ch }] }` | `i` is the square, 0 to 224. `ch` is `A` for a tile, or `a` for a blank used as A |
+| `swap` `{ turn, letters }`, `pass` `{ turn }` | The other two kinds of turn |
+| `start`, `add-computer` `{ level }`, `remove-computer` `{ seat }` | Host only, while waiting |
+| `leave`, `resign` | Give up your seat before the game starts, or leave once it has |
+| `react` `{ reaction }` | A position in the `REACTIONS` list |
+
+| Room to browser | |
+|---|---|
+| `state` `{ now, game }` | Everything you may see. `now` is the server's time, so countdowns are right even if your clock isn't |
+| `refused` `{ message }` | Your last message didn't work, and why |
+| `reaction` `{ seat, reaction }` | Someone reacted |
+
+### The site socket, `/ws/hub`
+
+Open on every page while you are signed in. It is also how the Hub knows you are online.
+
+| Browser to Hub | Hub to browser |
+|---|---|
+| `queue` `{ size }`, `unqueue` | `queued` `{ size, waiting }`, then `matched` `{ code }` or `queue-failed` `{ message }` |
+| `invite` `{ to, code }` | `invited` `{ to, ok }` to the sender, `invite` `{ from, code }` to the player invited |
+| | `presence` `{ name, online }` for your favourites, `turn` `{ code, against }` in slow games |
+
+Both sockets answer `ping` with `pong`. Close codes of 4000 and up mean "don't reconnect": 4000 you left, 4401 not signed
+in, 4404 no such game or you can't join it.
+
+### Requests, `/api/...`
+
+Bodies and answers are JSON. Problems come back as `{ error }`, in words that can be shown to the player.
+
+| Anyone | |
+|---|---|
+| `POST signup`, `POST signin` `{ name, password }`, `POST signout` | Accounts |
+| `GET me` | Who is signed in, or null |
+| `GET leaderboard?period=week` | `week`, `month`, or leave it out for all time |
+| `GET player?name=` | A profile |
+
+| Signed in | |
+|---|---|
+| `GET home` | Your record, favourites, blocked players, and current and recent games |
+| `GET players?q=` | Usernames starting with `q` |
+| `POST games` `{ pace, computer }` | Start a private game, or one against a computer if `computer` is a level |
+| `POST favourite`, `POST block` `{ name, on }` | Add or remove |
+| `POST avatar` `{ avatar }` | For example `indigo-star`, or null for the default |
+| `GET push-key`, `POST push` `{ endpoint, on }`, `GET turns` | Turn alerts |
+
+## What is stored, and for how long
+
+**The Hub's database.** `src/migrations.js` has the exact columns.
+
+| Table | One row for each |
+|---|---|
+| `users` | Player, with their running totals and rating |
+| `seats` | Player in a game: score, place, outcome and rating change |
+| `games` | Game that has started |
+| `sessions` | Signed-in browser. Holds a digest of the cookie, never the cookie itself |
+| `favourites`, `blocks`, `badges`, `push` | Favourite, block, badge earned, and device that gets alerts |
+| `throttle` | Limit being counted, such as sign-in tries |
+
+**A Room** stores its game object. It deletes itself 30 days after the game ends, or if the game never starts, after a day
+(a week for slow games).
+
+**The `WORDS` store** holds `refused:word` entries for 120 days, and `added:word` entries until they are removed.
+
+Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days.
+
+## The dictionary
+
+```
+words.txt        ENABLE, the main list ───────┐
+more-words.txt   from SCOWL, by a script ─────┼── npm run words ──► words.bin, common.bin,
+extra-words.txt  added by hand or by review ──┘                     computer-avoids.json
+```
+
+The `.bin` files hold every word as a graph in which words share their beginnings and endings. That keeps them small and
+lets the computer players try only letters that lead somewhere. `scripts/build-dictionary.mjs` describes the format and
+`src/dictionary.js` reads it.
+
+`npm run refused` goes through words players tried. Words accepted there work straight away through the `WORDS` store, and
+are also put in `extra-words.txt` so that the next deploy includes them.
+
+## The browser side
+
+There is no framework. `h()` in `public/js/dom.js` makes elements, and always adds text as text, so a username can never
+turn into HTML.
+
+`public/js/app.js` picks a screen from the address, and each screen fills `<main>`. Three functions describe the screen
+you are on: `refresh` redraws it, `reload` fetches its data again and `leaveView` cleans up after it.
+
+`public/js/game-view.js` is the game screen. It keeps the last `state` from the server and, separately, the tiles you have
+laid out but not played. `draw()` works out the whole screen from those two, and only touches squares that changed.
+
+The site's security policy (`public/_headers`) blocks inline scripts and `style="..."` attributes. Set styles with a class,
+or from JavaScript with `element.style`.
+
+## How to change common things
+
+| To | Do this |
+|---|---|
+| Add a word | `npm run refused -- add WORD` |
+| Add a clock | Add it to `PACES` in `public/shared/options.js`. Games are saved with the key, so don't rename or remove one |
+| Change how hard a computer is | Edit `LEVELS` in `src/computer.js`. A new level also needs a name in `LEVEL_NAMES` in `options.js` |
+| Add a reaction | Add it to the **end** of `REACTIONS` in `options.js`. They are sent by position |
+| Add a badge | Describe it in `public/shared/badges.js` and add its rule, under the same key, to `src/badges.js`. Players can earn it from their next finished game |
+| Add an avatar picture | Draw it in `PATHS` in `public/js/icons.js` and add its name to `PICTURES` in `public/shared/avatars.js` |
+| Change the database | Add a step to the end of `MIGRATIONS` in `src/migrations.js`. Never edit one that has been deployed, because it won't run again |
+
+Run `npm test` after any change, and `npm run test:e2e` after changing the Hub, the Room or the messages between them.

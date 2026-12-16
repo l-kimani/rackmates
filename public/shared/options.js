@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Choices shared by the server and the browser.
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;

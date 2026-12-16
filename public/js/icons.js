@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Small pictures for avatars, badges and buttons, drawn on a 24 by 24 grid.
 import { h, svg } from './dom.js';
 

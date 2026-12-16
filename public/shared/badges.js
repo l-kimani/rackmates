@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // What each badge is called and how to earn it. `art` is a picture from icons.js, or a number to print. The rules are in src/badges.js.
 export const BADGES = {
   'first-win': { name: 'First win', how: 'Win a rated game.', art: 'trophy' },

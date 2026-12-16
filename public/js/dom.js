@@ -1,3 +1,7 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
+// Small helpers for building the page.
 /** h('button.primary', { onclick }, 'Play') — text is always inserted as text, never as HTML. */
 export function h(spec, props, ...children) {
   if (props instanceof Node || typeof props !== 'object' || Array.isArray(props)) {
@@ -17,6 +21,7 @@ export function h(spec, props, ...children) {
   return el;
 }
 
+/** Like h, for SVG elements. */
 export function svg(tag, attributes, ...children) {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
@@ -24,6 +29,7 @@ export function svg(tag, attributes, ...children) {
   return el;
 }
 
+/** A short message at the edge of the screen. `actions` are buttons, each { label, run }. */
 export function toast(message, { actions = [], ms = 4500 } = {}) {
   const close = () => el.remove();
   const el = h('div.toast', h('span', message),
@@ -47,6 +53,7 @@ export function ask(title, build) {
   });
 }
 
+/** Asks yes or no. Resolves with true only if they press `yes`. */
 export const confirmAction = (title, text, yes) => ask(title, (done) => [
   h('p', text),
   h('div.row.end',

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Turns the word lists into compact word graphs the server can search quickly. Run: npm run words
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Turn alerts: asks the browser for permission and tells the server where to send them.
 import { api } from './net.js';
 

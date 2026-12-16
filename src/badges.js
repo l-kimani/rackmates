@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Decides which badges a finished game earned. Runs after the game and the player's record have been saved.
 
 /** `bestWord`, `allSeven` and `beatHard` come from the game itself. Returns the badges that are new. */

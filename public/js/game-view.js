@@ -1,3 +1,10 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
+// The game screen: the waiting room, the board, your tiles and the result.
+//
+// `game` is the last state the server sent and is never changed here. `tiles` is what you are doing with your own tiles,
+// which nobody else sees until you press Play. draw() works out the screen from those two.
 import {
   CENTRE, PREMIUMS, RACK_SIZE, SIZE, VALUES, evaluatePlay, isBlankTile, tileValue,
 } from '../shared/engine.js';
@@ -17,24 +24,25 @@ const PREMIUM = {
   w: ['w2', '2W', 'double word'], W: ['w3', '3W', 'triple word'],
 };
 
+/** `app` is the shared object from app.js. Returns the element to show, and how to redraw and close it. */
 export function gameView(app, code) {
   const el = h('div.game', h('p.loading', 'Joining the game…'));
   let game = null;
-  let clockOffset = 0;
+  let clockOffset = 0; // the server's time minus ours, in ms
   let online = true;
-  let built = false;
+  let built = false; // whether the table is on screen, rather than the waiting room
 
   // My tiles. `at` is a square while a tile is laid out but not played; `as` is the letter a blank stands for.
   let tiles = [];
   let nextKey = 1;
-  let picked = null;
-  let cursor = null; // { i, down }
+  let picked = null; // the rack tile waiting to be put somewhere
+  let cursor = null; // where typing goes: { i, down }, plus `first`, the direction it started in
   let order = 0; // when each tile was laid, so Backspace undoes the latest
-  let sending = false;
-  let notice = '';
+  let sending = false; // a turn is on its way to the server
+  let notice = ''; // a problem to show above the rack
   const squares = [];
   const bubbles = new Map(); // seat -> reaction showing next to their name
-  const ui = {};
+  const ui = {}; // the table's elements, made by build()
   let spot = null; // the earlier play being looked at, as its place in the log
   let shown = []; // each seat's score as drawn, while it counts up to the real one
 
@@ -62,6 +70,7 @@ export function gameView(app, code) {
   });
   const ticker = setInterval(tick, 250);
 
+  /** A new state from the server. Anything you had laid out stays where it was, if it still fits. */
   function receive({ now, game: next }) {
     clockOffset = now - Date.now();
     const turnChanged = game?.turn !== next.turn;
@@ -145,6 +154,7 @@ export function gameView(app, code) {
 
   // ---------------------------------------------------------------- waiting room
 
+  /** Before the game starts: who is here, and ways to bring in more. */
   function drawWaiting() {
     document.title = 'Waiting for players · Rackmates';
     const url = `${location.origin}/game/${code}`;
@@ -190,6 +200,7 @@ export function gameView(app, code) {
 
   // ---------------------------------------------------------------- the table
 
+  /** Make the parts of the table once. After this, draw() only fills them in. */
   function build() {
     built = true;
     squares.length = 0;
@@ -245,6 +256,7 @@ export function gameView(app, code) {
     ui.sound.setAttribute('aria-label', ui.sound.title);
   }
 
+  /** Bring the whole table up to date. Cheap to call after any change: squares that look the same are left alone. */
   function draw() {
     if (!built) return;
     const laid = new Map(pending().map((t) => [t.at, t]));
@@ -342,6 +354,7 @@ export function gameView(app, code) {
         : `${game.players[game.current].name} is thinking. You can lay out your next word.`));
   }
 
+  /** The players' cards. Separate from draw() because presence and reactions change them between turns. */
   function drawPlayers() {
     const over = game.status === 'finished';
     ui.players.replaceChildren(...game.players.map((p, seat) => h('li', {
@@ -358,6 +371,7 @@ export function gameView(app, code) {
     tick();
   }
 
+  /** Update the countdown. `clockOffset` corrects for a device whose clock is wrong. */
   function tick() {
     const clock = el.querySelector('.clock');
     if (!clock || !game?.deadline) return;
@@ -372,6 +386,7 @@ export function gameView(app, code) {
     onclick() { lookAt(k); ui.board.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' }); },
   }, children);
 
+  /** Light up one earlier play, or go back to normal if it was already lit. */
   function lookAt(k) {
     spot = spot === k ? null : k;
     draw();
@@ -429,6 +444,7 @@ export function gameView(app, code) {
 
   // ---------------------------------------------------------------- moving tiles
 
+  /** Lay a tile on a square, asking first which letter a blank is. The game may move on while that question is open. */
   async function place(tile, i) {
     if (game.board[i] !== '.') return;
     const there = tiles.find((t) => t.at === i && t !== tile);
@@ -456,6 +472,7 @@ export function gameView(app, code) {
     sound.lift();
   }
 
+  /** Take every laid tile back to the rack. */
   function recall() {
     if (pending().length) sound.lift();
     for (const t of tiles) { t.at = null; t.as = null; }
@@ -478,6 +495,7 @@ export function gameView(app, code) {
     }
   }
 
+  /** Send a turn. The turn number lets the server ignore it if it arrives too late. */
   function act(message) {
     if (!isMine() || sending) return;
     if (!socket.send({ ...message, turn: game.turn })) { notice = 'You’re offline just now. Reconnecting…'; draw(); return; }
@@ -532,6 +550,10 @@ export function gameView(app, code) {
     if (square && playOn(square) >= 0) lookAt(playOn(square));
   }
 
+  /**
+   * Mouse, pen and finger all start here. It counts as a tap until the pointer has moved 7 pixels, and then it is a drag:
+   * `ghost` is the copy that follows the pointer.
+   */
   function onPointerDown(event) {
     if (!built || event.button !== 0 || !game) return;
     const square = event.target.closest('.board .sq');
@@ -590,6 +612,7 @@ export function gameView(app, code) {
     document.addEventListener('pointercancel', end);
   }
 
+  /** Drop a tile back on the rack at `x`, between its new neighbours. */
   function reorder(tile, x) {
     const after = [...ui.rack.children].filter((b) => {
       const box = b.getBoundingClientRect();
@@ -601,6 +624,7 @@ export function gameView(app, code) {
     draw();
   }
 
+  /** Put the picked tile here or, if none is picked, choose where typing starts. */
   function tapSquare(i) {
     if (picked) { if (game.board[i] === '.') place(picked, i); return; }
     if (game.board[i] !== '.') return;
@@ -613,6 +637,7 @@ export function gameView(app, code) {
 
   // ---------------------------------------------------------------- keyboard
 
+  /** Listens on the whole page, so you can type without clicking the board first. */
   function onKeyDown(event) {
     if (!built || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return;
     if (game.status !== 'playing' || !game.players[game.you].active) return;
@@ -660,6 +685,7 @@ export function gameView(app, code) {
     return edge ? null : i + (cursor.down ? SIZE : 1);
   }
 
+  /** Lay a tile at the next free square and move the cursor on. */
   async function placeAtCursor(tile) {
     const i = freeFrom(cursor.i);
     if (i === null) { notice = 'No room left on that line.'; draw(); return; }
@@ -667,6 +693,7 @@ export function gameView(app, code) {
     if (tile.at === i && cursor) { cursor.i = freeFrom(i) ?? i; draw(); }
   }
 
+  /** Use the tile for this letter, or a blank if you don't have one. */
   function type(letter) {
     cursor ??= { i: CENTRE, down: false, first: false };
     const free = tiles.filter((t) => t.at === null);
@@ -676,6 +703,7 @@ export function gameView(app, code) {
     placeAtCursor(tile);
   }
 
+  /** Tell screen readers what is under the cursor. */
   function speakSquare() {
     const { i } = cursor;
     const mine = tiles.find((t) => t.at === i);

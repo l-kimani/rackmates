@@ -1,3 +1,6 @@
+// Author: l-kimani (https://github.com/l-kimani)
+// SPDX-License-Identifier: MIT
+
 // Changes to the Hub's database, applied once each and in order. Never edit one that has been deployed: add another.
 import { award } from './badges.js';
 import { START_RATING, newRatings } from './rating.js';
