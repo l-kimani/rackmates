@@ -158,6 +158,15 @@ export const MIGRATIONS = [
     );
     CREATE INDEX admin_log_by_time ON admin_log (at);
   `),
+
+  // 9. Time on each page, how players found the site, and what they choose to say about themselves
+  (sql) => sql.exec(`
+    CREATE TABLE page_time (
+      user_id INTEGER NOT NULL, hour INTEGER NOT NULL, page TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (user_id, hour, page)
+    ) WITHOUT ROWID;
+    CREATE INDEX page_time_by_hour ON page_time (hour);
+    CREATE TABLE about (user_id INTEGER PRIMARY KEY, came_from TEXT, age TEXT, gender TEXT, asked_at INTEGER);
+  `),
 ];
 
 /** Bring a database up to date and return its new version. */

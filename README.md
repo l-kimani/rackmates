@@ -58,8 +58,10 @@ common things. This is what each file is for:
 | `src/room.js` | One per game: the board, the bag and the turn clock |
 | `src/visitor.js`, `src/activity.js` | Where visitors come from, and keeping track of devices, visits and screen time for 90 days |
 | `src/admin-auth.js`, `public/js/passkeys.js` | Signing in to the admin pages with a passkey |
-| `src/admin.js`, `public/js/admin.js`, `public/js/daily-chart.js` | The admin pages |
-| `public/js/screen-time.js` | Counts how long the site is really being looked at |
+| `src/admin.js`, `public/js/admin.js`, `public/js/admin-parts.js`, `public/js/daily-chart.js` | The admin pages |
+| `src/insights.js`, `public/js/insights.js` | The admin page about how players behave and who they are |
+| `src/about.js` | How players found the site, and their optional age group and gender |
+| `public/js/screen-time.js` | Counts how long each page is really being looked at |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |
 | `src/dictionary.js`, `src/new-words.js` | Looking words up, and keeping track of refused ones |
 | `public/js/app.js` | Every page except the game: home, sign in, leaderboard, profiles and privacy |

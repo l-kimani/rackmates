@@ -105,7 +105,7 @@ Open on every page while you are signed in. It is also how the Hub knows you are
 |---|---|
 | `queue` `{ size }`, `unqueue` | `queued` `{ size, waiting }`, then `matched` `{ code }` or `queue-failed` `{ message }` |
 | `invite` `{ to, code }` | `invited` `{ to, ok }` to the sender, `invite` `{ from, code }` to the player invited |
-| `screen` `{ seconds, playing }` | Nothing. Time on screen since the last report, and how much of it was on a game's screen |
+| `screen` `{ seconds, playing, pages }` | Nothing. Time on screen since the last report, how much of it was on a game's screen, and the seconds on each page |
 | | `presence` `{ name, online }` for your favourites, `turn` `{ code, against }` in slow games |
 
 Both sockets answer `ping` with `pong`. Close codes of 4000 and up mean "don't reconnect": 4000 you left, 4401 not signed
@@ -117,7 +117,7 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 
 | Anyone | |
 |---|---|
-| `POST signup`, `POST signin` `{ name, password }`, `POST signout` | Accounts |
+| `POST signup`, `POST signin` `{ name, password }`, `POST signout` | Accounts. `signup` also takes `from`: `invite`, or the name of the site that linked here |
 | `GET me` | Who is signed in, or null |
 | `GET leaderboard?period=week` | `week`, `month`, or leave it out for all time |
 | `GET player?name=` | A profile |
@@ -129,6 +129,7 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `POST games` `{ pace, computer }` | Start a private game, or one against a computer if `computer` is a level |
 | `POST favourite`, `POST block` `{ name, on }` | Add or remove |
 | `POST avatar` `{ avatar }` | For example `indigo-star`, or null for the default |
+| `GET about`, `POST about` `{ age, gender }` | Your own optional answers. Null removes one |
 | `GET push-key`, `POST push` `{ endpoint, on }`, `GET turns` | Turn alerts |
 
 | Signing in to the admin pages | |
@@ -139,8 +140,9 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | Admins only | |
 |---|---|
 | `GET admin/overview` | Totals, the last 30 days, places and devices, and the latest activity |
+| `GET admin/insights?days=` | How players behave and who they are, over 7, 30 or 90 days |
 | `GET admin/players?q=&order=&from=` | Everyone, a page at a time. `order` is `seen`, `joined`, `rating`, `games` or `time` |
-| `GET admin/player?name=` | One player's progress, matches, screen time, devices and activity |
+| `GET admin/player?name=` | One player's progress, matches, screen time, habits, devices and activity |
 | `GET admin/matches?name=&result=&before=` | More of a player's matches. `result` is `win`, `loss`, `tie`, `playing` or left out |
 | `GET admin/activity?name=&before=` | More activity, from before a time. Leave out `name` for everyone's |
 | `GET admin/security` | Passkeys, open sign-ins and the latest from the admin log |
@@ -161,6 +163,8 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `devices` | Browser signed in to an account: its latest address, rough location, browser and system |
 | `activity` | Sign-up, sign-in, sign-out, visit or wrong password, with the address it came from |
 | `screen_time` | Player in an hour: seconds on screen, and seconds of that in games |
+| `page_time` | Player in an hour on one kind of page: seconds on screen |
+| `about` | Player: how they found the site, and their age group and gender if they gave them |
 | `admin_passkeys`, `admin_sessions` | Passkey that can open the admin pages, and browser signed in with one |
 | `admin_challenges`, `admin_codes` | Random value waiting to be signed, and digest of a used setup code |
 | `admin_log` | Admin sign-in, sign-out, refused try, or passkey added or removed |
@@ -171,14 +175,15 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 
 **The `WORDS` store** holds `refused:word` entries for 120 days, and `added:word` entries until they are removed.
 
-Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices`, `activity`, `screen_time`
-and `admin_log` are deleted after 90 days.
+Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices`, `activity`, `screen_time`,
+`page_time` and `admin_log` are deleted after 90 days. `about` is kept as long as the account.
 
 The privacy page, `privacyView()` in `public/js/app.js`, tells players all this. Change it whenever you change what is kept.
 
 ## The admin pages
 
-`/admin` shows how the site is doing, and `/admin/player/NAME` shows one player's progress, devices and activity.
+`/admin` shows how the site is doing, `/admin/insights` how players behave, and `/admin/player/NAME` one player's progress,
+habits, devices and activity.
 
 Admins are not players. They have no username or password, and sign in with a passkey: a fingerprint, face or PIN on a
 phone, computer or password manager. Being signed in to the game makes no difference. To add a passkey:
@@ -201,6 +206,13 @@ The Worker describes each visitor (`src/visitor.js`) and passes that to the Hub,
 A visit lasts while the site is open, and coming back within 30 minutes carries it on. Screen time is stricter:
 `public/js/screen-time.js` counts only while the page is showing and has been touched in the last five minutes. `src/admin.js` does the adding up.
 The Hub checks for an admin on every request, in `admin()` in `src/hub.js`.
+
+`src/insights.js` works out everything on `/admin/insights`. Most of it comes from what the game needs anyway. A player came
+back "after 7 days" if they were here at any time 7 days or more after joining.
+
+Age group and gender are optional (`src/about.js`). Players are asked once, after their first finished game, and can change or
+remove their answers on their profile. Admins see only totals, and only once five players have answered a question. Keep it
+that way: the pages promise it to players. Someone with access to the database itself can still read single answers.
 
 ## The dictionary
 

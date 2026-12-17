@@ -5,6 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { validAvatar } from '../public/shared/avatars.js';
 import { LEVEL_NAMES, clockFor } from '../public/shared/options.js';
+import * as About from './about.js';
 import * as Activity from './activity.js';
 import * as Admin from './admin.js';
 import * as AdminAuth from './admin-auth.js';
@@ -12,6 +13,7 @@ import {
   SESSION_MS, checkPassword, checkUsername, digest, hashPassword, newToken, passwordMatches, sessionCookie, tokenFrom,
 } from './auth.js';
 import { award } from './badges.js';
+import { habits, insights } from './insights.js';
 import { MIGRATIONS, migrate } from './migrations.js';
 import { periodBounds } from './periods.js';
 import { Problem } from './problem.js';
@@ -161,6 +163,8 @@ export class Hub extends DurableObject {
       case 'GET turns': return Response.json({ turns: this.turnsFor(Number(user.id)) });
       case 'POST avatar': return Response.json(this.setAvatar(user, body));
       case 'POST block': return Response.json(this.setBlock(user, body));
+      case 'GET about': return Response.json(About.read(this.sql, Number(user.id)));
+      case 'POST about': return Response.json(About.save(this.sql, Number(user.id), body, Date.now()));
       case 'GET push-key': return Response.json({ key: (await this.pushKeys()).publicKey });
       case 'POST push': return Response.json(this.setPush(user, body, url.origin));
       case 'POST games': return Response.json({ code: await this.startRoom(user, body) });
@@ -168,7 +172,7 @@ export class Hub extends DurableObject {
     }
   }
 
-  async signUp(request, { name, password }, address) {
+  async signUp(request, { name, password, from }, address) {
     const problem = checkUsername(name) ?? checkPassword(password);
     if (problem) throw new Problem(problem);
     const taken = () => new Problem(`The username ${name} is taken. Try another.`, 409);
@@ -185,6 +189,7 @@ export class Hub extends DurableObject {
       if (String(error).includes('UNIQUE')) throw taken();
       throw error;
     }
+    this.record(() => About.cameFrom(this.sql, row.id, from, new URL(request.url).hostname));
     return this.openSession(request, { id: row.id, name, avatar: null }, 'signup');
   }
 
@@ -317,6 +322,7 @@ export class Hub extends DurableObject {
         playing: this.one('SELECT COUNT(*) AS n FROM games WHERE finished_at IS NULL').n, ...timeline(),
       }),
       activity: timeline,
+      insights: () => insights(this.sql, { ...when, days: params.get('days') }),
       matches: () => {
         if (!row) throw new Problem('There is no player with that name.', 404);
         return Admin.matches(this.sql, row.id, { before, result: params.get('result') });
@@ -331,7 +337,7 @@ export class Hub extends DurableObject {
         const details = Admin.player(this.sql, row.id, when);
         return {
           ...this.profile(null, name), ...details, ...timeline(), matches: Admin.matches(this.sql, row.id, { before }), online: online.has(String(row.id)),
-          devices: details.devices.map((d) => ({ ...d, here: here.has(d.id) })),
+          devices: details.devices.map((d) => ({ ...d, here: here.has(d.id) })), habits: habits(this.sql, row.id, when),
         };
       },
     };
@@ -362,6 +368,7 @@ export class Hub extends DurableObject {
       blocked: this.blockedNames(id),
       playing: this.gamesFor(id, false, 10),
       recent: this.gamesFor(id, true, 10),
+      askAbout: About.shouldAsk(this.sql, id),
     };
   }
 

@@ -1,18 +1,18 @@
 // Author: l-kimani (https://github.com/l-kimani)
 // SPDX-License-Identifier: MIT
 
-// The admin pages: /admin and /admin/player/NAME. Anyone can load this file, but the server only answers a signed-in admin.
+// The admin pages: /admin, /admin/insights and /admin/player/NAME. Anyone can load this file, but the server only answers a signed-in admin.
+import { DEVICES, KINDS, countryName, deviceName, figures, lasted, link, moment, place, screenTime, shares, sum, table, who } from './admin-parts.js';
 import { avatar } from './avatar.js';
 import { ratingChart } from './chart.js';
 import { dailyChart, dayName } from './daily-chart.js';
 import { confirmAction, h, plural, ratingChange, toast } from './dom.js';
+import { habitsCard, insightsPage } from './insights.js';
 import { api as ask } from './net.js';
 import { addPasskey, canUsePasskeys, usePasskey } from './passkeys.js';
 import { KEEP_ACTIVITY_DAYS, clockFor } from '../shared/options.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-const KINDS = { private: 'With friends', random: 'Random', computer: 'Computer' };
-const DEVICES = { phone: 'Phone', tablet: 'Tablet', computer: 'Computer' };
 
 const IDLE_MS = 30 * 60 * 1000; // as in src/admin-auth.js
 
@@ -32,48 +32,9 @@ async function api(path, body) {
   }
 }
 
-// ---------------------------------------------------------------- words for things
-
-const countries = new Intl.DisplayNames(undefined, { type: 'region', fallback: 'code' });
-/** Cloudflare uses a few codes that aren't countries, such as T1 for the Tor network. */
-function countryName(code) {
-  if (!code) return 'Unknown';
-  if (code === 'T1') return 'Tor network';
-  try { return countries.of(code); } catch { return code; }
-}
-const place = (p) => [p.city, p.region !== p.city && p.region, p.country && countryName(p.country)].filter(Boolean).join(', ') || 'Unknown place';
-const deviceName = (d) => [d.browser, d.system && `on ${d.system}`].filter(Boolean).join(' ') || 'Unknown device';
-
-const clock = (at) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-/** "14:05", "Yesterday 14:05" or "12 Dec 14:05". */
-function moment(at) {
-  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY);
-  const words = days === 0 ? clock(at) : days === 1 ? `Yesterday ${clock(at)}`
-    : `${new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: days > 300 ? 'numeric' : undefined })} ${clock(at)}`;
-  return h('time', { datetime: new Date(at).toISOString(), title: new Date(at).toLocaleString() }, words);
-}
-function lasted(ms) {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 1) return 'under a minute';
-  if (minutes < 60) return `${minutes} min`;
-  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : plural(Math.round(minutes / 1440), 'day');
-}
-/** Screen time is always in hours and minutes, because nobody looks at a screen for "2 days". */
-function screenTime(seconds) {
-  const minutes = Math.round(seconds / 60);
-  return seconds && !minutes ? 'under a minute' : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-const sum = (list) => list.reduce((a, b) => a + b, 0);
-
 // ---------------------------------------------------------------- shared pieces
 
 const query = (page, values = {}) => `admin/${page}?${new URLSearchParams({ offset: -new Date().getTimezoneOffset(), ...values })}`;
-const link = (href, ...children) => h('a', { href, 'data-link': true }, ...children);
-const who = (p) => h('a.who', { href: `/admin/player/${p.name}`, 'data-link': true }, avatar(p, 'small'), h('span', p.name));
-const figures = (list) => h('dl.record', list.map(([value, label]) => h('div', h('dd', value), h('dt', label))));
-const table = (label, head, rows) => h('div.scroll', h('table', { 'aria-label': label },
-  h('thead', h('tr', head.map(([text, cls = '']) => h('th', { scope: 'col', class: cls }, text)))), h('tbody', rows)));
-
 /** A list that grows: `fetchMore(last)` gets the next items and whether there are more after them. */
 function growing(list, draw, { items, more }, fetchMore) {
   const add = (found) => list.append(...found.map(draw));
@@ -163,23 +124,29 @@ function activityCard(first, name) {
 // ---------------------------------------------------------------- pages
 
 /** Fills `main`. Returns a function to call when leaving, so that a slow answer can't draw over the next screen. */
-export function adminView(main, name) {
+export function adminView(main, name, insights) {
   let left = false;
+  let days = 30;
   const box = h('div.admin', h('p.loading', 'Loading…'));
   main.replaceChildren(box);
   document.title = 'Admin · Rackmates';
   const load = async () => {
     try {
-      const page = await api(query(name ? 'player' : 'overview', name && { name }));
-      if (!left) box.replaceChildren(...(name ? playerPage(page) : frontPage(page, load)).filter(Boolean));
+      const page = await api(query(name ? 'player' : insights ? 'insights' : 'overview', name ? { name } : insights && { days }));
+      if (left) return;
+      box.replaceChildren(...(name ? playerPage(page) : [tabs(insights), ...(insights ? insightsPage(page, changePeriod) : frontPage(page, load))]).filter(Boolean));
     } catch (error) {
       if (!left && error.status !== 401) box.replaceChildren(h('section.card', h('p.problem', error.message), link(name ? '/admin' : '/', 'Back')));
     }
   };
+  const changePeriod = (chosen) => { days = chosen; return load(); };
   signedOut = (why) => { clearTimeout(idle); if (!left) { document.title = 'Admin · Rackmates'; box.replaceChildren(signInCard(load, why)); } };
   load();
   return () => { left = true; clearTimeout(idle); };
 }
+
+const tabs = (insights) => h('nav.tabs', { 'aria-label': 'Admin pages' }, [['/admin', 'Overview', !insights], ['/admin/insights', 'Insights', insights]]
+  .map(([href, text, here]) => h('a', { href, 'data-link': true, 'aria-current': here ? 'page' : undefined }, text)));
 
 /** Signing in with a passkey, or adding one with a setup code. */
 function signInCard(done, why) {
@@ -296,16 +263,6 @@ function frontPage(page, reload) {
   ];
 }
 
-/** Counts as labelled bars, the longest first. */
-function shares(title, list, say = (name) => name ?? 'Unknown') {
-  const most = Math.max(...list.map((s) => s.n));
-  return h('div', h('h3', title), list.length ? h('ul', list.map(({ name, n }) => {
-    const bar = h('i', { 'aria-hidden': 'true' });
-    bar.style.width = `${(n / most) * 100}%`;
-    return h('li', h('span', say(name)), h('b', n), bar);
-  })) : h('p.muted', 'Nothing yet.'));
-}
-
 const ORDERS = { seen: 'Last seen', joined: 'Newest', rating: 'Rating', games: 'Most games', time: 'Most time' };
 
 /** Everyone, with a search box. Typing waits a moment before asking, and only the latest answer is shown. */
@@ -367,6 +324,7 @@ function playerPage(page) {
     h('section.card', h('h2', 'Screen time'),
       screenChart(screen.since, screen.days),
       h('p.muted', `${sum(screen.days) ? `${Math.round((screen.playing / sum(screen.days)) * 100)}% of it was in games. ` : ''}Counts only while Rackmates is showing and has been touched in the last five minutes.`)),
+    habitsCard(page.habits),
     h('section.card', h('h2', 'Devices'),
       devices.length ? h('ul.devices', devices.map(deviceRow)) : h('p.muted', 'None yet. Devices are listed from the player’s next visit.'),
       devices.length > 0 && h('p.muted', 'Places are worked out from the address, so they can be the wrong town, or anywhere at all for someone using a VPN.')),
