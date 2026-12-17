@@ -6,7 +6,7 @@ Private and computer games have a choice of clock: 1 or 2 minutes a turn, 5 or 1
 a day a turn, or a custom clock (up to 60 minutes a turn or 120 minutes each).
 Random games always use 2 minutes a turn. Games with a computer never change ratings.
 
-Play it at https://rackmates.rackmates.workers.dev
+Play it at https://playrackmates.com
 
 ## Run it on your computer
 
@@ -36,6 +36,8 @@ To test the admin sign-in as well, run it with `SETUP_CODE` set to an unused cod
 
 Run step 4 again after any change. Accounts and scores are kept.
 
+`npm run deploy:live` is the same for playrackmates.com itself. To use a domain of your own, change the name there and in `www/`.
+
 ## How it fits together
 
 [How Rackmates works](docs/how-it-works.md) explains how the parts talk to each other, what is stored, and how to change
@@ -62,6 +64,7 @@ common things. This is what each file is for:
 | `src/insights.js`, `public/js/insights.js` | The admin page about how players behave and who they are |
 | `src/about.js` | How players found the site, and their optional age group and gender |
 | `public/js/screen-time.js` | Counts how long each page is really being looked at |
+| `www/` | Sends `www.playrackmates.com` to the main address |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |
 | `src/dictionary.js`, `src/new-words.js` | Looking words up, and keeping track of refused ones |
 | `public/js/app.js` | Every page except the game: home, sign in, leaderboard, profiles and privacy |
