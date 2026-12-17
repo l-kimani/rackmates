@@ -58,11 +58,12 @@ function route() {
   const game = path.match(/^\/game\/([A-Za-z0-9]+)\/?$/);
   const player = path.match(/^\/player\/([A-Za-z0-9_]+)\/?$/);
 
-  const admin = app.user?.admin && path.match(/^\/admin(?:\/player\/([A-Za-z0-9_]+))?\/?$/);
+  const admin = path.match(/^\/admin(?:\/player\/([A-Za-z0-9_]+))?\/?$/);
 
   if (path === '/leaderboard') leaderboardView();
   else if (path === '/privacy') privacyView();
   else if (player) playerView(player[1]);
+  else if (admin) openAdmin(admin[1]);
   else if (!app.user) authView(game?.[1].toUpperCase());
   else if (game) {
     if (app.queue) stopQueue();
@@ -71,13 +72,12 @@ function route() {
     main.replaceChildren(view.el);
     refresh = view.refresh;
     leaveView = view.close;
-  } else if (admin) openAdmin(admin[1]);
-  else homeView();
+  } else homeView();
   main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
 
-/** The admin pages are fetched only when an admin opens them. */
+/** The admin pages have their own sign-in, nothing to do with players, and are fetched only when someone opens them. */
 async function openAdmin(name) {
   let close = null;
   let left = false;
@@ -100,7 +100,7 @@ function drawHeader() {
       h('span.mark', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('span', 'Rackmates')),
     h('nav',
       h('a', { href: '/leaderboard', 'data-link': true, 'aria-current': here('/leaderboard') }, 'Leaderboard'),
-      app.user?.admin && h('a', { href: '/admin', 'data-link': true, 'aria-current': here('/admin') }, 'Admin'),
+      location.pathname.startsWith('/admin') && h('a', { href: '/admin', 'data-link': true, 'aria-current': here('/admin') }, 'Admin'),
       app.user
         ? h('a.me', { href: `/player/${app.user.name}`, 'data-link': true, 'aria-current': here(`/player/${app.user.name}`) }, avatar(app.user, 'small'), h('span', app.user.name))
         : h('a', { href: '/', 'data-link': true }, 'Sign in')),
@@ -700,10 +700,11 @@ function privacyView() {
       'The internet address (IP address) you used, with the town, region, country, time zone and network it seems to belong to. It isn’t your exact location.',
       'The kind of device, system, browser and language you used.',
       'How long you had Rackmates on your screen each hour, and how much of that was in a game.',
-      'Who you’ve favourited and blocked, which games you’re in and who you’re playing.'),
-    h('p', `Addresses, devices, visits and screen time are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, fix problems and spot misuse.`),
+      'Who you’ve favourited and blocked, which games you’re in and who you’re playing.',
+      'When someone uses, or tries to use, the sign-in for the people who run Rackmates, with their address and device.'),
+    h('p', `Addresses, devices, visits, screen time and those sign-ins are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, fix problems and spot misuse.`),
     part('Kept to make the site work',
-      'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies.',
+      'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies. The people who run Rackmates have one more, for their own sign-in.',
       'Your password, scrambled so that nobody can read it.',
       'An address for sending turn alerts to your device, if you turn them on.',
       'The moves in each game, deleted 30 days after it ends. Your scores and results stay with your account.',

@@ -22,6 +22,8 @@ To try a game alone, start one in the browser and fill the other seats with bots
     npm test           # rules and game logic
     npm run test:e2e   # bots play whole games; needs `npm run dev` running, and a fresh database if you run it often (sign-ups are limited per hour)
 
+To test the admin sign-in as well, run it with `SETUP_CODE` set to an unused code from your `.dev.vars`.
+
 ## Put it online (Cloudflare free plan)
 
 1. Create a free account at https://dash.cloudflare.com/sign-up and confirm your email.
@@ -29,8 +31,8 @@ To try a game alone, start one in the browser and fill the other seats with bots
 3. `npx wrangler kv namespace create WORDS`, then put the id it prints in `wrangler.jsonc` in place of the one there.
 4. `npm run deploy`. It prints the site's address, ending in `workers.dev`.
 
-5. To see the [admin pages](docs/how-it-works.md#the-admin-pages), sign up on your site, then run
-   `npx wrangler secret put ADMINS` and type your username.
+5. To see the [admin pages](docs/how-it-works.md#the-admin-pages), run `npx wrangler secret put ADMIN_SETUP_CODE`, type a
+   long random code, then open `/admin` on your site and use the code to add a passkey.
 
 Run step 4 again after any change. Accounts and scores are kept.
 
@@ -55,6 +57,7 @@ common things. This is what each file is for:
 | `public/js/motion.js`, `public/js/sound.js` | Movement and sounds. Movement is off for anyone who asks their device for less of it |
 | `src/room.js` | One per game: the board, the bag and the turn clock |
 | `src/visitor.js`, `src/activity.js` | Where visitors come from, and keeping track of devices, visits and screen time for 90 days |
+| `src/admin-auth.js`, `public/js/passkeys.js` | Signing in to the admin pages with a passkey |
 | `src/admin.js`, `public/js/admin.js`, `public/js/daily-chart.js` | The admin pages |
 | `public/js/screen-time.js` | Counts how long the site is really being looked at |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |

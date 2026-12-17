@@ -131,6 +131,11 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `POST avatar` `{ avatar }` | For example `indigo-star`, or null for the default |
 | `GET push-key`, `POST push` `{ endpoint, on }`, `GET turns` | Turn alerts |
 
+| Signing in to the admin pages | |
+|---|---|
+| `POST admin/signin-options`, then `POST admin/signin` `{ response }` | Sign in with a passkey |
+| `POST admin/setup-options` `{ code }`, then `POST admin/setup` `{ code, response }` | Add a passkey with a setup code, and sign in |
+
 | Admins only | |
 |---|---|
 | `GET admin/overview` | Totals, the last 30 days, places and devices, and the latest activity |
@@ -138,6 +143,9 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `GET admin/player?name=` | One player's progress, matches, screen time, devices and activity |
 | `GET admin/matches?name=&result=&before=` | More of a player's matches. `result` is `win`, `loss`, `tie`, `playing` or left out |
 | `GET admin/activity?name=&before=` | More activity, from before a time. Leave out `name` for everyone's |
+| `GET admin/security` | Passkeys, open sign-ins and the latest from the admin log |
+| `POST admin/remove-passkey` `{ id }` | Remove a passkey and end its sign-ins |
+| `POST admin/signout`, `POST admin/signout-all` | Sign out here, or everywhere |
 
 ## What is stored, and for how long
 
@@ -153,6 +161,9 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `devices` | Browser signed in to an account: its latest address, rough location, browser and system |
 | `activity` | Sign-up, sign-in, sign-out, visit or wrong password, with the address it came from |
 | `screen_time` | Player in an hour: seconds on screen, and seconds of that in games |
+| `admin_passkeys`, `admin_sessions` | Passkey that can open the admin pages, and browser signed in with one |
+| `admin_challenges`, `admin_codes` | Random value waiting to be signed, and digest of a used setup code |
+| `admin_log` | Admin sign-in, sign-out, refused try, or passkey added or removed |
 | `throttle` | Limit being counted, such as sign-in tries |
 
 **A Room** stores its game object. It deletes itself 30 days after the game ends, or if the game never starts, after a day
@@ -160,25 +171,36 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 
 **The `WORDS` store** holds `refused:word` entries for 120 days, and `added:word` entries until they are removed.
 
-Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices`, `activity` and `screen_time`
-are deleted after 90 days.
+Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices`, `activity`, `screen_time`
+and `admin_log` are deleted after 90 days.
 
 The privacy page, `privacyView()` in `public/js/app.js`, tells players all this. Change it whenever you change what is kept.
 
 ## The admin pages
 
-`/admin` shows how the site is doing, and `/admin/player/NAME` shows one player's progress, devices and activity. Admins are
-the usernames in a private setting, which is never in the code:
+`/admin` shows how the site is doing, and `/admin/player/NAME` shows one player's progress, devices and activity.
 
-    npx wrangler secret put ADMINS      # then type the usernames, separated by commas
+Admins are not players. They have no username or password, and sign in with a passkey: a fingerprint, face or PIN on a
+phone, computer or password manager. Being signed in to the game makes no difference. To add a passkey:
 
-The account has to exist first, because nobody can sign up with a name on the list. To try the pages on your computer, sign
-up, put `ADMINS=yourname` in a file called `.dev.vars` and start `npm run dev` again. Git ignores that file.
+1. Make a long random code, for example with `openssl rand -hex 16`. Codes under 20 characters are ignored.
+2. Run `npx wrangler secret put ADMIN_SETUP_CODE` and paste it in.
+3. Open `/admin`, choose **Add a passkey** and type the code.
+
+A code works once. To add another passkey, or if you lose yours, set a new code and do it again. Passkeys only work at the
+address they were added on, so add one again if the site moves. Until there is a passkey, nobody can open the pages.
+
+To try it on your computer, put `ADMIN_SETUP_CODE=` and a code in a file called `.dev.vars`, which Git ignores, and start
+`npm run dev` again.
+
+`src/admin-auth.js` does all of this, and leaves checking signatures to [SimpleWebAuthn](https://simplewebauthn.dev).
+Sign-ins end after 30 minutes without use, after 12 hours, or when the browser closes. **Admin access**, at the bottom of
+`/admin`, shows every passkey, who is signed in and what has been tried.
 
 The Worker describes each visitor (`src/visitor.js`) and passes that to the Hub, which writes it down (`src/activity.js`).
 A visit lasts while the site is open, and coming back within 30 minutes carries it on. Screen time is stricter:
 `public/js/screen-time.js` counts only while the page is showing and has been touched in the last five minutes. `src/admin.js` does the adding up.
-The Hub checks for an admin on every request, and everyone else gets the same "Not found" as for a page that doesn't exist.
+The Hub checks for an admin on every request, in `admin()` in `src/hub.js`.
 
 ## The dictionary
 

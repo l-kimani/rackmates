@@ -10,14 +10,6 @@ const PAGE = 15;
 const all = (sql, query, ...args) => sql.exec(query, ...args).toArray();
 const one = (sql, query, ...args) => all(sql, query, ...args)[0] ?? null;
 
-/**
- * Usernames allowed to see the admin pages, from the private ADMINS setting: `wrangler secret put ADMINS`.
- * Only accounts that already exist can be admins, because nobody can sign up with a name on this list.
- */
-export function adminNames(setting) {
-  return new Set((setting ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean));
-}
-
 /** Midnight today for someone whose clock is `offset` minutes ahead of UTC. */
 export function startOfDay(now, offset) {
   const shift = offset * 60_000;

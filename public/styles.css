@@ -84,7 +84,7 @@ nav a:not(.me) { flex: none; }
 nav .me { display: flex; align-items: center; gap: 8px; } nav .me span:last-child { overflow: hidden; text-overflow: ellipsis; }
 nav a:hover, nav a[aria-current] { text-decoration: underline; }
 
-/* Phones have no room for an admin's name as well as the extra link */
+/* Phones have no room for a player's name as well as the link shown on the admin pages */
 @media (max-width: 480px) { nav a[href="/admin"] ~ .me > span:last-child { position: absolute; width: 1px; clip-path: inset(50%); } }
 
 /* Cards and lists */
@@ -126,7 +126,9 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; min-height: 32p
 /* Admin and privacy */
 .admin { display: grid; gap: 18px; min-width: 0; }
 .admin .stack > button, .admin .card > button { justify-self: start; }
+.admin-signin { width: 100%; max-width: 460px; margin: 0 auto; } .admin-signin form { display: grid; gap: 12px; margin-top: 12px; }
 .admin h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.admin .access h3 { margin: 8px 0 -8px; }
 .admin .record { grid-template-columns: repeat(4, 1fr); gap: 16px 12px; }
 @media (max-width: 720px) { .admin .record { grid-template-columns: repeat(2, 1fr); } .admin .find { width: 100%; } }
 .online { display: grid; gap: 8px; } .online ul { display: flex; flex-wrap: wrap; gap: 10px 20px; font-weight: 600; }

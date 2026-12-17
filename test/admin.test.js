@@ -3,12 +3,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import { KEEP_ACTIVITY_DAYS } from '../public/shared/options.js';
 import { HOUR, arrive, forget, note, seen, stay, watched } from '../src/activity.js';
-import { adminNames, matches, overview, player, players, readOffset, startOfDay, timeline } from '../src/admin.js';
-import { migrate } from '../src/migrations.js';
+import { matches, overview, player, players, readOffset, startOfDay, timeline } from '../src/admin.js';
 import { describeAgent, setVisitor, visitorFrom, visitorOf } from '../src/visitor.js';
+import { openDatabase } from './database.mjs';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -17,15 +16,7 @@ const laptop = { ip: '203.0.113.5', country: 'KE', region: 'Nairobi County', cit
 const phone = { ip: '198.51.100.7', country: 'SE', city: 'Malmö', browser: 'Safari', system: 'iOS', kind: 'phone' };
 
 function open() {
-  const db = new DatabaseSync(':memory:');
-  const sql = {
-    exec(query, ...args) {
-      if (!args.length && !/^\s*SELECT/i.test(query)) { db.exec(query); return { toArray: () => [] }; }
-      const rows = db.prepare(query).all(...args);
-      return { toArray: () => rows };
-    },
-  };
-  migrate(sql, 0);
+  const sql = openDatabase();
   ['Ann', 'Ben', 'Cat'].forEach((name, k) => sql.exec(
     'INSERT INTO users (name, name_key, password, created_at) VALUES (?, ?, ?, ?)', name, name.toLowerCase(), 'secret-hash', NOW - (k * 10 + 1) * DAY));
   return sql;
@@ -120,12 +111,6 @@ test('screen time adds up by day, and a browser cannot claim more than has passe
   assert.equal(player(sql, 3, when).screen.days.at(-1), 3600); // an hour holds an hour, however many tabs are open
   forget(sql, NOW + (KEEP_ACTIVITY_DAYS + 2) * DAY);
   assert.deepEqual(rows(sql, 'SELECT * FROM screen_time'), []);
-});
-
-test('admins are listed by name, and nobody is one by default', () => {
-  assert.deepEqual([...adminNames(undefined)], []);
-  assert.deepEqual([...adminNames(' , ')], []);
-  assert.deepEqual([...adminNames('Ann, ben')], ['ann', 'ben']);
 });
 
 test('days start at midnight where the admin is', () => {

@@ -7,12 +7,14 @@ import { validAvatar } from '../public/shared/avatars.js';
 import { LEVEL_NAMES, clockFor } from '../public/shared/options.js';
 import * as Activity from './activity.js';
 import * as Admin from './admin.js';
+import * as AdminAuth from './admin-auth.js';
 import {
   SESSION_MS, checkPassword, checkUsername, digest, hashPassword, newToken, passwordMatches, sessionCookie, tokenFrom,
 } from './auth.js';
 import { award } from './badges.js';
 import { MIGRATIONS, migrate } from './migrations.js';
 import { periodBounds } from './periods.js';
+import { Problem } from './problem.js';
 import { createKeys, pushRequest, validEndpoint } from './push.js';
 import { newRatings } from './rating.js';
 import { visitorFrom } from './visitor.js';
@@ -21,10 +23,6 @@ const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-/** Something the player can put right. Its message is shown to them; any other error becomes a plain "went wrong". */
-class Problem extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
-}
 
 export class Hub extends DurableObject {
   constructor(ctx, env) {
@@ -32,7 +30,6 @@ export class Hub extends DurableObject {
     this.sql = ctx.storage.sql;
     this.lastInvite = new Map();
     this.periodCache = new Map();
-    this.admins = Admin.adminNames(env.ADMINS);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     const version = ctx.storage.kv.get('schema') ?? 0;
     if (version < MIGRATIONS.length) {
@@ -140,13 +137,15 @@ export class Hub extends DurableObject {
   }
 
   async route(request, url) {
-    const body = request.method === 'POST' ? await readJson(request) : {};
+    // A passkey's answer is longer than anything a player sends
+    const body = request.method === 'POST' ? await readJson(request, url.pathname.startsWith('/api/admin/') ? 20_000 : 2000) : {};
     const key = `${request.method} ${url.pathname.slice('/api/'.length)}`;
     const address = request.headers.get('CF-Connecting-IP') ?? 'local';
 
     if (key === 'POST signup') return this.signUp(request, body, address);
     if (key === 'POST signin') return this.signIn(request, body, address);
     if (key === 'POST signout') return this.signOut(request);
+    if (url.pathname.startsWith('/api/admin/')) return this.admin(request, url, body, address);
 
     const user = await this.whoAmI(tokenFrom(request));
     if (user) this.noteSeen(user, request);
@@ -154,7 +153,6 @@ export class Hub extends DurableObject {
     if (key === 'GET leaderboard') return Response.json(this.leaderboard(user, url.searchParams.get('period')));
     if (key === 'GET player') return Response.json(this.profile(user, url.searchParams.get('name') ?? ''));
     if (!user) throw new Problem('Sign in to do that.', 401);
-    if (key.startsWith('GET admin/') && this.isAdmin(user)) return this.adminPage(key.slice('GET admin/'.length), url.searchParams);
 
     switch (key) {
       case 'GET home': return Response.json(this.home(user));
@@ -175,7 +173,6 @@ export class Hub extends DurableObject {
     if (problem) throw new Problem(problem);
     const taken = () => new Problem(`The username ${name} is taken. Try another.`, 409);
     if (this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase())) throw taken();
-    if (this.admins.has(name.toLowerCase())) throw new Problem('That username is reserved. Try another.');
     this.spend(`signup|${address}`, 20, 60 * MINUTE, 'Too many new accounts from this connection. Try again in an hour.');
     const hash = await hashPassword(password);
     let row;
@@ -232,12 +229,10 @@ export class Hub extends DurableObject {
     return Response.json({}, { headers: { 'Set-Cookie': sessionCookie(request, null) } });
   }
 
-  /** What a player is told about themselves. `admin` is only there for admins. */
-  me({ name, avatar }) { return { name, avatar, admin: this.isAdmin({ name }) || undefined }; }
+  /** What a player is told about themselves. */
+  me({ name, avatar }) { return { name, avatar }; }
 
   // ---------------------------------------------------------------- devices and visits, and the admin pages
-
-  isAdmin(user) { return this.admins.has(user.name.toLowerCase()); }
 
   /** Run something that writes down activity. If it fails, the player's request carries on regardless. */
   record(write) {
@@ -249,7 +244,8 @@ export class Hub extends DurableObject {
 
   /** Once a day, delete activity that is too old to keep. */
   async alarm() {
-    this.willTidy = Activity.forget(this.sql, Date.now());
+    const left = [Activity, AdminAuth].map((part) => part.forget(this.sql, Date.now()));
+    this.willTidy = left.includes(true);
     if (this.willTidy) await this.ctx.storage.setAlarm(Date.now() + DAY);
   }
 
@@ -264,6 +260,41 @@ export class Hub extends DurableObject {
 
   /** Ids of the devices that have the site open now. */
   devicesHere() { return new Set(this.sockets().map((s) => s.deserializeAttachment().device)); }
+
+  /** Everything under /api/admin/. It has its own sign-in, and being signed in as a player makes no difference here. */
+  async admin(request, url, body, address) {
+    const key = `${request.method} ${url.pathname.slice('/api/admin/'.length)}`;
+    const now = Date.now();
+    const visitor = visitorFrom(request);
+    const about = { host: url.hostname, origin: url.origin, visitor, now, setting: this.env.ADMIN_SETUP_CODE, code: body.code, response: body.response };
+    const answer = (data, token) => Response.json(data, {
+      headers: { 'Cache-Control': 'no-store', ...(token !== undefined && { 'Set-Cookie': AdminAuth.adminCookie(request, token) }) },
+    });
+    this.record(() => {}); // makes sure old entries in the admin log get tidied away
+
+    const open = {
+      'POST signin-options': async () => answer(await AdminAuth.signInOptions(this.sql, about)),
+      'POST signin': async () => answer({}, await AdminAuth.signIn(this.sql, about)),
+      'POST setup-options': async () => answer(await AdminAuth.setupOptions(this.sql, about)),
+      'POST setup': async () => answer({}, await AdminAuth.setup(this.sql, about)),
+    };
+    if (Object.hasOwn(open, key)) {
+      this.spend(`admin|${address}`, 30, 15 * MINUTE, 'Too many tries. Wait 15 minutes and try again.');
+      return open[key]();
+    }
+
+    const session = await AdminAuth.whoIsAdmin(this.sql, AdminAuth.adminTokenFrom(request), url.hostname, now);
+    if (!session) throw new Problem('Sign in with your admin passkey to do that.', 401);
+    switch (key) {
+      case 'GET security': return answer({ now, ...AdminAuth.security(this.sql, session, now) });
+      case 'POST remove-passkey': AdminAuth.removePasskey(this.sql, session, body.id, visitor, now); return answer({});
+      case 'POST signout': AdminAuth.signOut(this.sql, session, visitor, now); return answer({}, null);
+      case 'POST signout-all': AdminAuth.signOutAll(this.sql, session, visitor, now); return answer({}, null);
+      default:
+        if (request.method !== 'GET') throw new Problem('Not found.', 404);
+        return this.adminPage(key.slice('GET '.length), url.searchParams);
+    }
+  }
 
   adminPage(page, params) {
     const now = Date.now();
@@ -749,10 +780,10 @@ function send(socket, message) {
   try { socket.send(JSON.stringify(message)); } catch { /* it closed a moment ago */ }
 }
 
-async function readJson(request) {
+async function readJson(request, longest) {
   if (!request.headers.get('Content-Type')?.startsWith('application/json')) throw new Problem('Send JSON.', 415);
   const text = await request.text();
-  if (text.length > 2000) throw new Problem('That request is too large.', 413);
+  if (text.length > longest) throw new Problem('That request is too large.', 413);
   if (!text) return {};
   try {
     const value = JSON.parse(text);

@@ -1,17 +1,36 @@
 // Author: l-kimani (https://github.com/l-kimani)
 // SPDX-License-Identifier: MIT
 
-// The admin pages: /admin and /admin/player/NAME. Only loaded for admins, and the server checks every request again.
+// The admin pages: /admin and /admin/player/NAME. Anyone can load this file, but the server only answers a signed-in admin.
 import { avatar } from './avatar.js';
 import { ratingChart } from './chart.js';
 import { dailyChart, dayName } from './daily-chart.js';
-import { h, plural, ratingChange, toast } from './dom.js';
-import { api } from './net.js';
+import { confirmAction, h, plural, ratingChange, toast } from './dom.js';
+import { api as ask } from './net.js';
+import { addPasskey, canUsePasskeys, usePasskey } from './passkeys.js';
 import { KEEP_ACTIVITY_DAYS, clockFor } from '../shared/options.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const KINDS = { private: 'With friends', random: 'Random', computer: 'Computer' };
 const DEVICES = { phone: 'Phone', tablet: 'Tablet', computer: 'Computer' };
+
+const IDLE_MS = 30 * 60 * 1000; // as in src/admin-auth.js
+
+let signedOut = () => {}; // shows the sign-in in place of whatever is on screen
+let idle;
+
+/** Ask the server. When the sign-in has ended, or nothing has been asked for half an hour, what is on screen is put away. */
+async function api(path, body) {
+  try {
+    const answer = await ask(path, body);
+    clearTimeout(idle);
+    idle = setTimeout(() => signedOut('You were signed out because nothing happened for 30 minutes.'), IDLE_MS);
+    return answer;
+  } catch (error) {
+    if (error.status === 401) signedOut();
+    throw error;
+  }
+}
 
 // ---------------------------------------------------------------- words for things
 
@@ -154,11 +173,96 @@ export function adminView(main, name) {
       const page = await api(query(name ? 'player' : 'overview', name && { name }));
       if (!left) box.replaceChildren(...(name ? playerPage(page) : frontPage(page, load)).filter(Boolean));
     } catch (error) {
-      if (!left) box.replaceChildren(h('section.card', h('p.problem', error.message), link(name ? '/admin' : '/', 'Back')));
+      if (!left && error.status !== 401) box.replaceChildren(h('section.card', h('p.problem', error.message), link(name ? '/admin' : '/', 'Back')));
     }
   };
+  signedOut = (why) => { clearTimeout(idle); if (!left) { document.title = 'Admin · Rackmates'; box.replaceChildren(signInCard(load, why)); } };
   load();
-  return () => { left = true; };
+  return () => { left = true; clearTimeout(idle); };
+}
+
+/** Signing in with a passkey, or adding one with a setup code. */
+function signInCard(done, why) {
+  const problem = h('p.problem', { role: 'alert' });
+  const buttons = [];
+  const attempt = (action) => async (event) => {
+    event.preventDefault();
+    problem.textContent = '';
+    for (const b of buttons) b.disabled = true;
+    try {
+      await action();
+      await done();
+    } catch (error) { problem.textContent = error.message; }
+    for (const b of buttons) b.disabled = false;
+  };
+  const button = (cls, ...rest) => { const b = h(`button${cls}`, ...rest); buttons.push(b); return b; };
+  if (!canUsePasskeys()) return h('section.card.admin-signin', h('h1', 'Admin'), h('p.problem', 'This browser can’t use passkeys. Try an up-to-date Chrome, Safari, Edge or Firefox.'));
+
+  const code = h('input', { name: 'code', type: 'password', autocomplete: 'off', required: true, maxlength: 200 });
+  return h('section.card.admin-signin',
+    h('h1', 'Admin'),
+    why && h('p', { role: 'status' }, why),
+    h('p.muted', 'This is for the people who run Rackmates. Player accounts don’t work here.'),
+    button('.primary.big', { type: 'button', onclick: attempt(async () => {
+      const options = await ask('admin/signin-options', {});
+      await ask('admin/signin', { response: await usePasskey(options) });
+    }) }, 'Sign in with a passkey'),
+    problem,
+    h('details', h('summary', 'Add a passkey'),
+      h('form', { onsubmit: attempt(async () => {
+        const options = await ask('admin/setup-options', { code: code.value });
+        await ask('admin/setup', { code: code.value, response: await addPasskey(options) });
+      }) },
+      h('label', 'Setup code', code),
+      h('p.muted', 'The code set as ADMIN_SETUP_CODE in Cloudflare. Each code adds one passkey.'),
+      button('', { type: 'submit' }, 'Add a passkey'))));
+}
+
+const LOG = {
+  setup: 'Added a passkey', signin: 'Signed in', 'signin-failed': 'A passkey was refused', 'setup-failed': 'A setup code was refused',
+  signout: 'Signed out', 'signout-all': 'Signed out everywhere', removed: 'Removed a passkey',
+};
+
+const signOutButton = (words, path) => h('button.small', {
+  type: 'button',
+  async onclick() {
+    try {
+      await api(path, {});
+      signedOut('You’re signed out.');
+    } catch (error) { if (error.status !== 401) toast(error.message); }
+  },
+}, words);
+
+/** Who can open these pages, where they are signed in, and what has been tried. */
+function securityCard() {
+  const body = h('div.stack.access', h('p.muted', 'Loading…'));
+  const remove = async (id) => {
+    if (!(await confirmAction('Remove this passkey?', 'It will stop working straight away. You’d need a new setup code to add it again.', 'Remove'))) return;
+    try {
+      await api('admin/remove-passkey', { id });
+      load();
+    } catch (error) { if (error.status !== 401) toast(error.message); }
+  };
+  const about = (d) => [deviceName(d), place(d), d.ip].filter(Boolean).join(' · ');
+  const line = (title, detail, end) => h('li', h('div.grow', h('div', title), h('div.muted', detail)), end);
+  async function load() {
+    try {
+      const { passkeys, sessions, log } = await api('admin/security');
+      body.replaceChildren(
+        h('h3', 'Passkeys'),
+        h('ul.activity', passkeys.map((p) => line(`Added with ${p.label}`, [p.host, ' · Last used ', moment(p.usedAt)],
+          p.yours ? h('span.yours', 'In use') : h('button.small', { type: 'button', onclick: () => remove(p.id) }, 'Remove')))),
+        h('h3', 'Signed in now'),
+        h('ul.activity', sessions.map((s) => line(about(s), ['Since ', moment(s.at)], s.yours && h('span.yours', 'This browser')))),
+        h('div.row', signOutButton('Sign out everywhere', 'admin/signout-all')),
+        h('details', h('summary', 'Latest sign-ins and changes'),
+          h('ul.activity', log.map((i) => h('li', { class: i.what.endsWith('-failed') ? 'warn' : '' },
+            h('div.grow', h('div', LOG[i.what] ?? i.what, i.passkey && i.what !== 'signout' && ` (${i.passkey})`), h('div.muted', about(i))), moment(i.at))))),
+      );
+    } catch (error) { if (error.status !== 401) body.replaceChildren(h('p.problem', error.message)); }
+  }
+  load();
+  return h('section.card', h('h2', 'Admin access'), body);
 }
 
 function frontPage(page, reload) {
@@ -168,7 +272,7 @@ function frontPage(page, reload) {
   const games = (n) => plural(n, 'game');
   return [
     h('section.card',
-      h('div.row', h('h1', 'Admin'), h('span.grow'), h('span.muted', 'As of ', moment(page.now)), refresh),
+      h('div.row', h('h1', 'Admin'), h('span.grow'), h('span.muted', 'As of ', moment(page.now)), refresh, signOutButton('Sign out', 'admin/signout')),
       figures([[totals.players, 'players'], [online.length, 'online now'], [totals.today, 'active today'], [totals.week, 'active in 7 days'],
         [totals.month, 'active in 30 days'], [totals.joined, 'joined in 7 days'], [playing, 'games in progress'], [totals.finished, 'games finished in 7 days']]),
       online.length > 0 && h('div.online', h('h2', 'Online now'), h('ul', online.map((p) => h('li', who(p)))))),
@@ -188,6 +292,7 @@ function frontPage(page, reload) {
         shares('Players by country', page.countries, countryName), shares('Kind of device', page.kinds, (k) => DEVICES[k] ?? 'Unknown'),
         shares('System', page.systems), shares('Browser', page.browsers))),
     activityCard(page),
+    securityCard(),
   ];
 }
 
