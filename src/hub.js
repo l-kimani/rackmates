@@ -63,6 +63,13 @@ export class Hub extends DurableObject {
     });
   }
 
+  /** These players are out of a game that is still going. Nobody who leaves can win, and `recordFinish` fills in the rest. */
+  playersLeft(code, playerIds) {
+    for (const id of playerIds) {
+      this.sql.exec(`UPDATE seats SET outcome = 'loss' WHERE user_id = ? AND code = ? AND outcome IS NULL`, Number(id), code);
+    }
+  }
+
   /** A slow game has reached this player's turn. */
   async turnStarted({ code, userId, deadline, here }) {
     this.sql.exec('UPDATE games SET turn_user = ?, deadline = ? WHERE code = ? AND finished_at IS NULL', Number(userId), deadline, code);
@@ -388,11 +395,11 @@ export class Hub extends DurableObject {
       .sort((a, b) => b.online - a.online);
   }
 
-  /** A player's current or finished games, with the ones waiting for them first. */
+  /** A player's current or finished games, with the ones waiting for them first. A current game they have left is in neither. */
   gamesFor(id, finished, limit) {
     const games = this.all(
       `SELECT g.*, s.score, s.outcome, s.rating_change FROM seats s JOIN games g ON g.code = s.code
-       WHERE s.user_id = ? AND g.finished_at IS ${finished ? 'NOT NULL' : 'NULL'}
+       WHERE s.user_id = ? AND g.finished_at IS ${finished ? 'NOT NULL' : 'NULL AND s.outcome IS NULL'}
        ORDER BY ${finished ? 'g.finished_at DESC' : 'g.turn_user = s.user_id DESC, g.started_at DESC'} LIMIT ?`, id, limit,
     );
     return games.map((g) => ({

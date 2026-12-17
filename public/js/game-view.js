@@ -243,10 +243,11 @@ export function gameView(app, code) {
       b.setAttribute('aria-label', label);
     });
     ui.alerts = pace().slow ? app.alertButton() : '';
-    ui.resign = button('Leave game', resign, 'quiet');
+    ui.quit = button('Quit game', quit, 'small quit');
+    app.headerButton(ui.quit); // always in sight there, even on a phone
     el.replaceChildren(
       h('div.table', ui.offline, ui.board, ui.strip, ui.hand, ui.result, ui.spoken),
-      h('aside', ui.players, ui.reactions, h('div.row.about', ui.bag, ui.sound), ui.alerts, h('div.history', h('h2', 'Moves'), ui.log), ui.resign),
+      h('aside', ui.players, ui.reactions, h('div.row.about', ui.bag, ui.sound), ui.alerts, h('div.history', h('h2', 'Moves'), ui.log)),
     );
   }
 
@@ -314,13 +315,16 @@ export function gameView(app, code) {
     const over = game.status === 'finished';
     const playing = !over && game.players[game.you].active;
     ui.hand.hidden = !playing;
-    ui.resign.hidden = !playing;
+    ui.quit.hidden = !playing;
     ui.result.hidden = !over && playing;
     if (over) {
       const first = !ui.result.childElementCount;
       drawResult();
       if (first) requestAnimationFrame(() => ui.result.scrollIntoView({ block: 'nearest' }));
-    } else if (!playing) ui.result.replaceChildren(h('h2', 'You’re out of this game'), h('p', 'You can stay and watch how it ends.'));
+    } else if (!playing && !ui.result.childElementCount) {
+      ui.result.replaceChildren(h('h2', iQuit() ? 'You quit this game' : 'You’re out of this game'), h('p', 'The others are playing on. You can stay and watch how it ends.'),
+        h('div.row', h('button.primary', { type: 'button', onclick: () => app.go('/') }, 'Back to home')));
+    }
     if (over) document.title = 'Game over · Rackmates';
     else document.title = `${isMine() ? 'Your turn' : `${game.players[game.current].name}’s turn`} · Rackmates`;
     if (!playing) return;
@@ -411,7 +415,7 @@ export function gameView(app, code) {
       timeout: () => ' ran out of time',
       forfeit: () => ` missed ${pace().misses === 2 ? 'two' : 'three'} turns and is out`,
       flag: () => ' ran out of time and is out',
-      resign: () => ' left the game',
+      resign: () => ' quit the game',
     }[m.type]();
     return h('li', who, text);
   }
@@ -424,7 +428,7 @@ export function gameView(app, code) {
       ? `${iWon ? 'You tied' : 'It’s a tie'} on ${game.players[winners[0]].score}`
       : `${iWon ? 'You won' : `${game.players[winners[0]].name} won`} with ${game.players[winners[0]].score}`;
     const withComputer = game.players.some((p) => p.computer);
-    const why = { out: 'Someone played their last tile.', stalled: 'Nobody could score for a while, so the game ended.', forfeit: 'Everyone else left.' }[reason];
+    const why = { out: 'Someone played their last tile.', stalled: 'Nobody could score for a while, so the game ended.', forfeit: iQuit() ? 'You quit this game.' : 'Everyone else left.' }[reason];
     const order = game.players.map((p, seat) => ({ ...p, seat }))
       .sort((a, b) => winners.includes(b.seat) - winners.includes(a.seat) || b.active - a.active || b.score - a.score);
     const others = game.players.filter((p, seat) => seat !== game.you && !p.computer).map((p) => p.name);
@@ -536,8 +540,21 @@ export function gameView(app, code) {
     if (await confirmAction('Pass this turn?', 'You score nothing and play moves on.', 'Pass')) act({ type: 'pass' });
   }
 
-  async function resign() {
-    if (await confirmAction('Leave this game?', 'You’ll forfeit and can’t come back to it.', 'Leave game')) socket.send({ type: 'resign' });
+  const iQuit = () => game.log.some((m) => m.type === 'resign' && m.seat === game.you);
+
+  /** Give up, after saying what it will cost. The server calls this resigning. */
+  async function quit() {
+    const others = game.players.filter((p, seat) => p.active && seat !== game.you);
+    const ends = others.length < 2 || others.every((p) => p.computer);
+    const played = new Set(game.log.filter((m) => m.type === 'play').map((m) => m.seat));
+    const cost = game.players.some((p) => p.computer) ? 'You’ll lose, but games with a computer don’t change your rating.'
+      : ends && played.size < 2 ? 'The game will end. It won’t change anyone’s rating, because fewer than two people have played a word.'
+        : 'It will count as a loss.';
+    const rest = pace().slow ? ' If you only need a break, just close the page: the game will be on your home screen.' : '';
+    const sure = await confirmAction('Quit this game?', `${cost} You can’t come back to it.${rest}`, 'Quit game', 'Keep playing');
+    if (!el.isConnected || game.status !== 'playing') return; // it ended while they were deciding
+    if (sure && !socket.send({ type: 'resign' })) { notice = 'You’re offline just now. Reconnecting…'; draw(); }
+    if (!sure) ui.board.focus({ preventScroll: true }); // or Enter would press Quit again instead of playing a word
   }
 
   // ---------------------------------------------------------------- pointer: tap, or drag

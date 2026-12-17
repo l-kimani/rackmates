@@ -197,6 +197,28 @@ assert.equal(a.state.result.counted, false);
 await wait(200);
 assert.equal((await ann.call('home')).me.games, 1);
 step('resigning ends a two-player game, and an unplayed game does not count');
+{
+  const { code: c } = await ann.call('games', {});
+  const host = await ann.open(`/ws/game/${c}`).ready;
+  const quitter = await ben.open(`/ws/game/${c}`).ready;
+  const third = await cat.open(`/ws/game/${c}`).ready;
+  await host.next((x) => x.type === 'state' && x.game.players.length === 3);
+  host.send({ type: 'start' });
+  await quitter.next((x) => x.type === 'state' && x.game.status === 'playing');
+  await wait(200);
+  const listed = async (p) => (await p.call('home')).playing.some((g) => g.code === c);
+  assert.ok(await listed(ben));
+  quitter.send({ type: 'resign' });
+  await quitter.next((x) => x.type === 'state' && !x.game.players[x.game.you].active);
+  await wait(200);
+  assert.equal(quitter.state.status, 'playing');
+  assert.deepEqual([await listed(ann), await listed(ben), await listed(cat)], [true, false, true]);
+  third.send({ type: 'resign' });
+  await host.next((x) => x.type === 'state' && x.game.status === 'finished');
+  await wait(200);
+  assert.equal((await ben.call('home')).recent[0].code, c);
+}
+step('quitting a bigger game takes it off your home screen while the others play on');
 
 // --- weekly and monthly boards, head to head
 for (const period of ['week', 'month']) {

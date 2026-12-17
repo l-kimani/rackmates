@@ -54,10 +54,10 @@ export function ask(title, build) {
 }
 
 /** Asks yes or no. Resolves with true only if they press `yes`. */
-export const confirmAction = (title, text, yes) => ask(title, (done) => [
+export const confirmAction = (title, text, yes, no = 'Cancel') => ask(title, (done) => [
   h('p', text),
   h('div.row.end',
-    h('button', { type: 'button', onclick: () => done(false) }, 'Cancel'),
+    h('button', { type: 'button', onclick: () => done(false) }, no),
     h('button.primary', { type: 'button', onclick: () => done(true) }, yes)),
 ]);
 

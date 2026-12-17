@@ -89,7 +89,7 @@ Hub, which updates everyone's record in one go. If the report fails, the Room's 
 | `play` `{ turn, tiles: [{ i, ch }] }` | `i` is the square, 0 to 224. `ch` is `A` for a tile, or `a` for a blank used as A |
 | `swap` `{ turn, letters }`, `pass` `{ turn }` | The other two kinds of turn |
 | `start`, `add-computer` `{ level }`, `remove-computer` `{ seat }` | Host only, while waiting |
-| `leave`, `resign` | Give up your seat before the game starts, or leave once it has |
+| `leave`, `resign` | Give up your seat before the game starts, or quit once it has (the Quit game button) |
 | `react` `{ reaction }` | A position in the `REACTIONS` list |
 
 | Room to browser | |

@@ -74,7 +74,7 @@ function matchesCard(name, first) {
     // Anyone who drops out is last whatever their score, so a loss with the top score can only mean that
     const dropped = m.outcome === 'loss' && m.others.length > 0 && m.others.every((o) => o.score < m.score);
     return h('tr', h('td', moment(m.at)),
-      h('th', { scope: 'row' }, h(`span.outcome.${m.outcome ?? 'playing'}`, m.finishedAt ? RESULTS[m.outcome] : RESULTS.playing),
+      h('th', { scope: 'row' }, h(`span.outcome.${m.outcome ?? 'playing'}`, RESULTS[m.outcome ?? 'playing']),
         dropped && h('span.muted', { title: 'Left the game or ran out of time' }, ' (dropped out)')),
       h('td.num', m.score ?? '–'),
       h('td', m.others.length ? m.others.map((o, k) => [k > 0 && ', ', o.computer ? o.name : link(`/admin/player/${o.name}`, o.name), m.finishedAt && ` (${o.score})`]) : 'Nobody'),

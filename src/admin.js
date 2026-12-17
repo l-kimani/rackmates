@@ -101,7 +101,7 @@ export function player(sql, id, { now, offset }) {
     kinds: all(sql,
       `SELECT g.kind, COUNT(*) AS games, SUM(s.outcome = 'win') AS won, SUM(s.outcome = 'tie') AS tied, ROUND(AVG(s.score)) AS average, MAX(s.score) AS best
        FROM seats s JOIN games g ON g.code = s.code WHERE s.user_id = ? AND g.finished_at IS NOT NULL GROUP BY g.kind ORDER BY games DESC`, id),
-    playing: count('SELECT COUNT(*) AS n FROM seats s JOIN games g ON g.code = s.code WHERE s.user_id = ? AND g.finished_at IS NULL'),
+    playing: count('SELECT COUNT(*) AS n FROM seats s JOIN games g ON g.code = s.code WHERE s.user_id = ? AND g.finished_at IS NULL AND s.outcome IS NULL'),
     activeDays: one(sql,
       `SELECT COUNT(DISTINCT CAST((at - ?2) / ${DAY} AS INTEGER)) AS n FROM (
          SELECT at FROM activity WHERE user_id = ?1 AND what != 'signin-failed' UNION ALL
@@ -115,7 +115,7 @@ export function player(sql, id, { now, offset }) {
   };
 }
 
-const RESULTS = { win: "s.outcome = 'win'", loss: "s.outcome = 'loss'", tie: "s.outcome = 'tie'", playing: 'g.finished_at IS NULL' };
+const RESULTS = { win: "s.outcome = 'win'", loss: "s.outcome = 'loss'", tie: "s.outcome = 'tie'", playing: 'g.finished_at IS NULL AND s.outcome IS NULL' };
 
 /** A player's games and how each one went, latest first. `at` is when it ended, or started if it is still going. */
 export function matches(sql, id, { before, result = null }) {
