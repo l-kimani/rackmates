@@ -4,7 +4,7 @@
 // The whole site apart from the game screen: which page to show, signing in, home, leaderboard and profiles.
 // Screens are functions that fill <main>. See docs/how-it-works.md for how they are kept up to date.
 import { BADGES } from '../shared/badges.js';
-import { CUSTOM, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
+import { CUSTOM, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, MOVED, PACES, clockFor, customPace } from '../shared/options.js';
 import { alertState, turnOffAlerts, turnOnAlerts } from './alerts.js';
 import { avatar, chooseAvatar } from './avatar.js';
 import { ratingChart } from './chart.js';
@@ -727,6 +727,10 @@ function pageNow() {
 // ---------------------------------------------------------------- start
 
 try {
+  if (location.origin === MOVED.from) {
+    location.replace(`/api/move?${new URLSearchParams({ to: location.pathname + location.search })}`);
+    await new Promise(() => {}); // leaving, so don't start the game here
+  }
   const { user } = await api('me');
   if (user) signedIn(user);
   trackScreenTime((time) => app.hub?.send({ type: 'screen', ...time }), pageNow);
