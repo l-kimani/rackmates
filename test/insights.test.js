@@ -7,6 +7,7 @@ import { KEEP_ACTIVITY_DAYS } from '../public/shared/options.js';
 import * as About from '../src/about.js';
 import { HOUR, forget, note, watched } from '../src/activity.js';
 import { habits, insights } from '../src/insights.js';
+import { migrate } from '../src/migrations.js';
 import { openDatabase } from './database.mjs';
 
 const MINUTE = 60_000;
@@ -86,21 +87,12 @@ test('only the name of the site that sent someone is kept', () => {
   assert.deepEqual(rows(sql, 'SELECT came_from AS c FROM about ORDER BY user_id').map((r) => r.c), ['invite', 'reddit.com', ...Array(5).fill('direct')]);
 });
 
-test('answers are optional, can be taken back, and only ever leave as totals of five or more', () => {
-  const sql = open(1, 1, 1, 1, 1, 1);
-  for (const bad of [{ age: '12' }, { gender: 'constructor' }, { age: ['25-34'] }, { age: 5 }]) assert.throws(() => About.save(sql, 1, bad, NOW), /Pick one/);
-  assert.equal(About.shouldAsk(sql, 1), false); // not until they have finished a game
-  game(sql, 'A', 'computer', [1]);
-  assert.equal(About.shouldAsk(sql, 1), true);
-  About.cameFrom(sql, 1, 'invite', 'x');
-  for (let id = 1; id <= 4; id++) About.save(sql, id, { age: '25-34', gender: 'woman' }, NOW);
-  assert.equal(About.shouldAsk(sql, 1), false);
-  assert.deepEqual(insights(sql, when).people.ages, { answered: 4, list: null });
-  About.save(sql, 5, { age: '55+' }, NOW);
-  const { ages, genders } = insights(sql, when).people;
-  assert.deepEqual([ages.answered, ages.list.find((a) => a.name === '25-34').n, genders], [5, 4, { answered: 4, list: null }]);
-  assert.ok(!/25-34|woman/.test(JSON.stringify(habits(sql, 1, when))));
-  assert.deepEqual(About.save(sql, 5, {}, NOW), { age: null, gender: null });
-  assert.deepEqual(insights(sql, when).people.ages, { answered: 4, list: null });
+test('answers about age and gender are gone, and how people found us stays', () => {
+  const sql = openDatabase(); // takes every step, so go back to a database from before step 10
+  sql.exec('DROP TABLE about');
+  sql.exec('CREATE TABLE about (user_id INTEGER PRIMARY KEY, came_from TEXT, age TEXT, gender TEXT, asked_at INTEGER)');
+  sql.exec('INSERT INTO about VALUES (?, ?, ?, ?, ?)', 1, 'invite', '25-34', 'woman', NOW);
+  migrate(sql, 9);
+  assert.deepEqual(rows(sql, 'SELECT * FROM about'), [{ user_id: 1, came_from: 'invite' }]);
   assert.equal(habits(sql, 1, when).cameFrom, 'invite');
 });

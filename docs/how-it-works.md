@@ -129,7 +129,6 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `POST games` `{ pace, computer }` | Start a private game, or one against a computer if `computer` is a level |
 | `POST favourite`, `POST block` `{ name, on }` | Add or remove |
 | `POST avatar` `{ avatar }` | For example `indigo-star`, or null for the default |
-| `GET about`, `POST about` `{ age, gender }` | Your own optional answers. Null removes one |
 | `GET push-key`, `POST push` `{ endpoint, on }`, `GET turns` | Turn alerts |
 
 | Signing in to the admin pages | |
@@ -140,7 +139,7 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | Admins only | |
 |---|---|
 | `GET admin/overview` | Totals, the last 30 days, places and devices, and the latest activity |
-| `GET admin/insights?days=` | How players behave and who they are, over 7, 30 or 90 days |
+| `GET admin/insights?days=` | How players behave and where they come from, over 7, 30 or 90 days |
 | `GET admin/players?q=&order=&from=` | Everyone, a page at a time. `order` is `seen`, `joined`, `rating`, `games` or `time` |
 | `GET admin/player?name=` | One player's progress, matches, screen time, habits, devices and activity |
 | `GET admin/matches?name=&result=&before=` | More of a player's matches. `result` is `win`, `loss`, `tie`, `playing` or left out |
@@ -164,7 +163,7 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `activity` | Sign-up, sign-in, sign-out, visit or wrong password, with the address it came from |
 | `screen_time` | Player in an hour: seconds on screen, and seconds of that in games |
 | `page_time` | Player in an hour on one kind of page: seconds on screen |
-| `about` | Player: how they found the site, and their age group and gender if they gave them |
+| `about` | Player: how they found the site |
 | `admin_passkeys`, `admin_sessions` | Passkey that can open the admin pages, and browser signed in with one |
 | `admin_challenges`, `admin_codes` | Random value waiting to be signed, and digest of a used setup code |
 | `admin_log` | Admin sign-in, sign-out, refused try, or passkey added or removed |
@@ -209,10 +208,6 @@ The Hub checks for an admin on every request, in `admin()` in `src/hub.js`.
 
 `src/insights.js` works out everything on `/admin/insights`. Most of it comes from what the game needs anyway. A player came
 back "after 7 days" if they were here at any time 7 days or more after joining.
-
-Age group and gender are optional (`src/about.js`). Players are asked once, after their first finished game, and can change or
-remove their answers on their profile. Admins see only totals, and only once five players have answered a question. Keep it
-that way: the pages promise it to players. Someone with access to the database itself can still read single answers.
 
 ## The dictionary
 

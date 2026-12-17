@@ -61,8 +61,8 @@ common things. This is what each file is for:
 | `src/visitor.js`, `src/activity.js` | Where visitors come from, and keeping track of devices, visits and screen time for 90 days |
 | `src/admin-auth.js`, `public/js/passkeys.js` | Signing in to the admin pages with a passkey |
 | `src/admin.js`, `public/js/admin.js`, `public/js/admin-parts.js`, `public/js/daily-chart.js` | The admin pages |
-| `src/insights.js`, `public/js/insights.js` | The admin page about how players behave and who they are |
-| `src/about.js` | How players found the site, and their optional age group and gender |
+| `src/insights.js`, `public/js/insights.js` | The admin page about how players behave and where they come from |
+| `src/about.js` | How players found the site |
 | `public/js/screen-time.js` | Counts how long each page is really being looked at |
 | `www/` | Sends `www.playrackmates.com` to the main address |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |

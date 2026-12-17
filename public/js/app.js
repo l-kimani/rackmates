@@ -4,7 +4,7 @@
 // The whole site apart from the game screen: which page to show, signing in, home, leaderboard and profiles.
 // Screens are functions that fill <main>. See docs/how-it-works.md for how they are kept up to date.
 import { BADGES } from '../shared/badges.js';
-import { AGES, CUSTOM, GENDERS, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
+import { CUSTOM, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
 import { alertState, turnOffAlerts, turnOnAlerts } from './alerts.js';
 import { avatar, chooseAvatar } from './avatar.js';
 import { ratingChart } from './chart.js';
@@ -455,7 +455,6 @@ async function homeView() {
       playing.replaceChildren(h('h2', 'Carry on playing'), h('ul.games', home.playing.map(gameInPlay)),
         home.playing.some((g) => clockFor(g.pace).slow) ? alertButton() : '');
       rest.replaceChildren(
-        ...(home.askAbout ? [askAbout()] : []),
         h('section.card', h('h2', 'Your record'), record(home.me)),
         h('section.card', h('h2', 'Recent games'), recentGames(home.recent, 'Your finished games will show up here.')),
       );
@@ -613,8 +612,6 @@ async function playerView(name) {
       const { player, badges, history, rivals, versusYou, blocked, recent } = page;
       document.title = `${player.name} · Rackmates`;
       const other = app.user && !player.you;
-      const about = player.you && aboutCard(await api('about'), 'About you', () => toast('Saved.'));
-      if (refresh !== current) return;
       box.replaceChildren(...[
         h('section.card',
           h('div.row', avatar(player, 'large'), h('h1', player.name), other && !player.blocked && starButton(player.name), h('span.grow'),
@@ -635,7 +632,6 @@ async function playerView(name) {
           h('p.muted', 'Who finished higher in the rated games they shared.')),
         h('section.card', h('h2', 'Recent games'), recentGames(recent, 'No finished games yet.'),
           app.user ? '' : h('p', link('/', 'Sign up or sign in'), ' to play and save your favourites.')),
-        player.you && about,
         player.you && blocked.length > 0 && h('section.card', h('h2', 'Blocked players'),
           h('ul.people', blocked.map((b) => h('li', link(`/player/${b}`, b), h('span.grow'),
             h('button.small', { type: 'button', onclick: () => block(b, false) }, 'Unblock'))))),
@@ -666,35 +662,6 @@ async function playerView(name) {
     } catch (error) { toast(error.message); }
   }
   await load();
-}
-
-/** Asked once, on the home page, after someone's first finished game. */
-function askAbout() {
-  const card = aboutCard({ age: null, gender: null }, 'Who plays Rackmates?', () => { card.remove(); toast('Thanks! You can change this on your profile.'); },
-    h('button.quiet', { type: 'button', async onclick() {
-      card.remove();
-      await api('about', {}).catch(() => {}); // blank answers, so that we don't ask again
-    } }, 'No thanks'));
-  return card;
-}
-
-/** Two optional questions. Leaving one blank removes an earlier answer. */
-function aboutCard({ age, gender }, title, done, ...more) {
-  const select = (label, name, choices, value) => h('label', label, h('select', { name },
-    h('option', { value: '' }, 'Rather not say'), Object.entries(choices).map(([v, text]) => h('option', { value: v, selected: v === value }, text))));
-  const button = h('button', { type: 'submit' }, 'Save');
-  return h('section.card', h('h2', title),
-    h('p', 'These are optional. Other players never see them, and they’re only shown to the people who run Rackmates as totals.'),
-    h('form.about', { async onsubmit(event) {
-      event.preventDefault();
-      const answers = new FormData(event.target);
-      button.disabled = true;
-      try {
-        await api('about', { age: answers.get('age') || null, gender: answers.get('gender') || null });
-        done();
-      } catch (error) { toast(error.message); }
-      button.disabled = false;
-    } }, select('Age', 'age', AGES, age), select('Gender', 'gender', GENDERS, gender), h('div.row', button, more)));
 }
 
 /** Badges earned, newest first. On your own page the ones still to earn are listed too. */
@@ -737,7 +704,6 @@ function privacyView() {
       'The kind of device, system, browser and language you used.',
       'How long you had Rackmates on your screen each hour, and on which pages.',
       'How you found Rackmates: a friend’s game link, or the name of the website that linked here.',
-      'Your age group and gender, if you choose to give them, but only added up with everyone else’s. You can change or remove your answers on your profile.',
       'Who you’ve favourited and blocked, which games you’re in and who you’re playing.',
       'When someone uses, or tries to use, the sign-in for the people who run Rackmates, with their address and device.'),
     h('p', `Addresses, devices, visits, screen time and admin sign-ins are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, understand what players enjoy, fix problems and spot misuse.`),
