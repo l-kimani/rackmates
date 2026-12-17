@@ -64,6 +64,7 @@ common things. This is what each file is for:
 | `src/insights.js`, `public/js/insights.js` | The admin page about how players behave and where they come from |
 | `src/about.js` | How players found the site |
 | `public/js/screen-time.js` | Counts how long each page is really being looked at |
+| `src/move.js` | Brings players from the old address to the new one, still signed in |
 | `www/` | Sends `www.playrackmates.com` to the main address |
 | `src/auth.js` | Checks usernames and passwords, and keeps people signed in |
 | `src/dictionary.js`, `src/new-words.js` | Looking words up, and keeping track of refused ones |

@@ -9,6 +9,7 @@ table of what each file does.
 - [Messages and requests](#messages-and-requests)
 - [What is stored, and for how long](#what-is-stored-and-for-how-long)
 - [The admin pages](#the-admin-pages)
+- [The old address](#the-old-address)
 - [The dictionary](#the-dictionary)
 - [The browser side](#the-browser-side)
 - [How to change common things](#how-to-change-common-things)
@@ -119,6 +120,8 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 |---|---|
 | `POST signup`, `POST signin` `{ name, password }`, `POST signout` | Accounts. `signup` also takes `from`: `invite`, or the name of the site that linked here |
 | `GET me` | Who is signed in, or null |
+| `GET move?to=` | On the old address only: go to a page on the new one |
+| `GET arrive?code=&to=` | On the new address only: swap the old address's code for a sign-in, and go to the page |
 | `GET leaderboard?period=week` | `week`, `month`, or leave it out for all time |
 | `GET player?name=` | A profile |
 
@@ -208,6 +211,16 @@ The Hub checks for an admin on every request, in `admin()` in `src/hub.js`.
 
 `src/insights.js` works out everything on `/admin/insights`. Most of it comes from what the game needs anyway. A player came
 back "after 7 days" if they were here at any time 7 days or more after joining.
+
+## The old address
+
+The game started at rackmates.rackmates.workers.dev. Opening it now sends people to the same page on playrackmates.com, still
+signed in (`src/move.js`). Other requests to the old address still work, because turn alerts set up there depend on them.
+
+To remove it later:
+
+1. Set `workers_dev` to `false` in `wrangler.jsonc`. The old address then stops working, with any alerts set up there.
+2. Delete `src/move.js`, `MOVED` in `public/shared/options.js`, and what uses them in `src/hub.js` and `public/js/app.js`.
 
 ## The dictionary
 

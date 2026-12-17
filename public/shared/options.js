@@ -38,6 +38,9 @@ export function clockFor(pace) {
 export const LEVEL_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 export const REACTIONS = ['👏 Nice one!', '😮 Wow!', '😅 Ouch!', '🤏 So close!', '🍀 Good luck!', '🤝 Good game!'];
 
+/** The game's old address, which sends people to the new one. */
+export const MOVED = { from: 'https://rackmates.rackmates.workers.dev', to: 'https://playrackmates.com' };
+
 /** The pages screen time is counted on. */
 export const PAGES = { game: 'Games', home: 'Home', leaderboard: 'Leaderboard', profile: 'Profiles', other: 'Other pages' };
 

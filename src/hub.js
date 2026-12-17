@@ -4,7 +4,7 @@
 // One Hub for the whole site: accounts, favourites, who is online, random matching and the leaderboard.
 import { DurableObject } from 'cloudflare:workers';
 import { validAvatar } from '../public/shared/avatars.js';
-import { LEVEL_NAMES, clockFor } from '../public/shared/options.js';
+import { LEVEL_NAMES, MOVED, clockFor } from '../public/shared/options.js';
 import * as About from './about.js';
 import * as Activity from './activity.js';
 import * as Admin from './admin.js';
@@ -15,6 +15,7 @@ import {
 import { award } from './badges.js';
 import { habits, insights } from './insights.js';
 import { MIGRATIONS, migrate } from './migrations.js';
+import * as Move from './move.js';
 import { periodBounds } from './periods.js';
 import { Problem } from './problem.js';
 import { createKeys, pushRequest, validEndpoint } from './push.js';
@@ -150,6 +151,8 @@ export class Hub extends DurableObject {
     if (url.pathname.startsWith('/api/admin/')) return this.admin(request, url, body, address);
 
     const user = await this.whoAmI(tokenFrom(request));
+    if (key === 'GET move' && url.origin === MOVED.from) return Move.goTo(await Move.leave(url.searchParams.get('to'), user?.id ?? null, Date.now()));
+    if (key === 'GET arrive' && url.origin === MOVED.to) return this.arrive(request, url, user);
     if (user) this.noteSeen(user, request);
     if (key === 'GET me') return Response.json({ user: user && this.me(user) });
     if (key === 'GET leaderboard') return Response.json(this.leaderboard(user, url.searchParams.get('period')));
@@ -208,6 +211,14 @@ export class Hub extends DurableObject {
     }
     this.sql.exec('DELETE FROM throttle WHERE key = ?', key);
     return this.openSession(request, user, 'signin');
+  }
+
+  /** Someone sent here by the old address. If they are already signed in here, that stays as it is. */
+  async arrive(request, url, user) {
+    const id = await Move.arrive(url.searchParams.get('code'), Date.now());
+    const player = !user && id && this.one('SELECT id, name, avatar FROM users WHERE id = ?', Number(id));
+    const signedIn = player && await this.openSession(request, player, 'signin');
+    return Move.goTo(Move.pageOf(url.searchParams.get('to')), signedIn ? { 'Set-Cookie': signedIn.headers.get('Set-Cookie') } : {});
   }
 
   async openSession(request, { id: userId, name, avatar }, how) {
