@@ -1,7 +1,3 @@
-qi
-qis
-za
-zas
 app
 bae
 baes
@@ -15,6 +11,7 @@ doh
 duh
 eek
 emo
+erm
 ew
 eww
 fab
@@ -34,6 +31,8 @@ matchas
 meg
 meh
 mic
+ned
+neds
 och
 oi
 oik
@@ -44,12 +43,17 @@ pho
 phos
 poo
 pwn
+qi
+qis
 ramen
 ramens
+rez
+rezzes
 staycation
 staycations
 sudoku
 sudokus
+te
 tum
 ugali
 ugalis
@@ -67,5 +71,7 @@ vlogging
 vlogs
 wifi
 wifis
+za
+zas
 zen
 zens
