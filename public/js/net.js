@@ -3,7 +3,7 @@
 
 // Talking to the server: single requests, and sockets that stay open.
 
-/** Ask the server something: a POST if there is a body, otherwise a GET. Errors have a message fit to show the player. */
+/** Ask the server something: a POST if there is a body, otherwise a GET. Errors have a message fit to show the player, and the `status`. */
 export async function api(path, body) {
   let response;
   try {
@@ -14,7 +14,7 @@ export async function api(path, body) {
     throw new Error('Could not reach Rackmates. Check your connection and try again.');
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? 'Something went wrong. Please try again.');
+  if (!response.ok) throw Object.assign(new Error(data.error ?? 'Something went wrong. Please try again.'), { status: response.status });
   return data;
 }
 

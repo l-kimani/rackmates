@@ -4,6 +4,7 @@
 // Plays real games against a running server. Start it with `npm run dev`, then `npm run test:e2e`.
 import assert from 'node:assert/strict';
 import { findPlay } from './bot.mjs';
+import { softPasskey } from './passkey.mjs';
 
 const BASE = process.env.BASE ?? 'http://localhost:8787';
 const tag = Date.now().toString(36).slice(-6);
@@ -362,13 +363,48 @@ await ben.call('block', { name: ann.name, on: false });
 assert.equal((await ann.call(`player?name=${ben.name}`)).player.online, true);
 step('blocked players cannot invite, join or be matched with you');
 
-// --- the admin pages are only for admins, and nobody here is one
-for (const page of ['overview', 'activity', 'players', `matches?name=${ann.name}`, `player?name=${ann.name}`, 'nothing']) {
-  assert.deepEqual(await ben.call(`admin/${page}`), { status: 404, error: 'Not found.' });
-  assert.equal((await new Player('stranger').call(`admin/${page}`)).status, 401);
+// --- optional questions: asked once, kept to the player, and never on a profile
+assert.equal((await ben.call('home')).askAbout, true);
+assert.equal((await ben.call('about', { age: 'x' })).status, 400);
+assert.deepEqual(await ben.call('about', { age: '25-34', gender: 'man' }), { status: 200, age: '25-34', gender: 'man' });
+assert.equal((await ben.call('home')).askAbout, false);
+assert.ok(!/25-34|came_from|asked/.test(JSON.stringify([await ann.call(`player?name=${ben.name}`), await ben.call(`player?name=${ben.name}`), await ann.call('home')])));
+assert.deepEqual(await ben.call('about', {}), { status: 200, age: null, gender: null });
+assert.equal((await new Player('stranger').call('about')).status, 401);
+step('optional questions stay private and can be taken back');
+
+// --- the admin pages have their own sign-in, and being a player is no help
+const adminPages = ['overview', 'insights?days=90', 'players', `player?name=${ben.name}`, `matches?name=${ben.name}`, 'activity', 'security'];
+for (const who of [ben, new Player('stranger')]) {
+  for (const page of adminPages) assert.equal((await who.call(`admin/${page}`)).status, 401);
+  for (const action of ['remove-passkey', 'signout', 'signout-all', 'overview']) assert.equal((await who.call(`admin/${action}`, {})).status, 401);
+  assert.equal((await who.call('admin/setup-options', { code: 'a-made-up-setup-code-123' })).status, 401);
+  assert.equal((await who.call('admin/signin', { response: { id: 'made-up' } })).status, 401);
 }
 assert.equal((await ben.call('me')).user.admin, undefined);
-step('other players and strangers cannot open the admin pages');
+step('players and strangers cannot open the admin pages');
+
+// --- with a passkey they open. Only runs when given the server's setup code, which works once
+if (process.env.SETUP_CODE) {
+  const [boss, passkey, at] = [new Player('boss'), await softPasskey(), { origin: BASE }];
+  const code = process.env.SETUP_CODE;
+  const made = await passkey.create(await boss.call('admin/setup-options', { code }), at);
+  assert.equal((await boss.call('admin/setup', { code, response: made })).status, 200);
+  for (const page of adminPages) assert.equal((await boss.call(`admin/${page}`)).status, 200, page);
+  assert.equal((await boss.call('home')).status, 401); // an admin is not a player
+  assert.equal((await boss.call('admin/setup-options', { code })).status, 401);
+  const old = boss.cookie;
+  await boss.call('admin/signout', {});
+  boss.cookie = old;
+  assert.equal((await boss.call('admin/overview')).status, 401);
+  const response = await passkey.get(await boss.call('admin/signin-options', {}), at);
+  assert.equal((await boss.call('admin/signin', { response })).status, 200);
+  assert.equal((await new Player('copycat').call('admin/signin', { response })).status, 401);
+  assert.equal((await boss.call('admin/overview')).status, 200);
+  await boss.call('admin/signout-all', {});
+  assert.equal((await boss.call('admin/overview')).status, 401);
+  step('an admin signs in with a passkey, and signing out ends it');
+}
 
 assert.equal((await ann.call('push', { endpoint: 'https://evil.example/', on: true })).status, 400);
 assert.match((await ann.call('push-key')).key, /^[A-Za-z0-9_-]{87}$/);

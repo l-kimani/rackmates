@@ -4,7 +4,7 @@
 // The whole site apart from the game screen: which page to show, signing in, home, leaderboard and profiles.
 // Screens are functions that fill <main>. See docs/how-it-works.md for how they are kept up to date.
 import { BADGES } from '../shared/badges.js';
-import { CUSTOM, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
+import { AGES, CUSTOM, GENDERS, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, PACES, clockFor, customPace } from '../shared/options.js';
 import { alertState, turnOffAlerts, turnOnAlerts } from './alerts.js';
 import { avatar, chooseAvatar } from './avatar.js';
 import { ratingChart } from './chart.js';
@@ -58,11 +58,12 @@ function route() {
   const game = path.match(/^\/game\/([A-Za-z0-9]+)\/?$/);
   const player = path.match(/^\/player\/([A-Za-z0-9_]+)\/?$/);
 
-  const admin = app.user?.admin && path.match(/^\/admin(?:\/player\/([A-Za-z0-9_]+))?\/?$/);
+  const admin = path.match(/^\/admin(?:\/(insights)|\/player\/([A-Za-z0-9_]+))?\/?$/);
 
   if (path === '/leaderboard') leaderboardView();
   else if (path === '/privacy') privacyView();
   else if (player) playerView(player[1]);
+  else if (admin) openAdmin(admin[2], !!admin[1]);
   else if (!app.user) authView(game?.[1].toUpperCase());
   else if (game) {
     if (app.queue) stopQueue();
@@ -71,21 +72,20 @@ function route() {
     main.replaceChildren(view.el);
     refresh = view.refresh;
     leaveView = view.close;
-  } else if (admin) openAdmin(admin[1]);
-  else homeView();
+  } else homeView();
   main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
 
-/** The admin pages are fetched only when an admin opens them. */
-async function openAdmin(name) {
+/** The admin pages have their own sign-in, nothing to do with players, and are fetched only when someone opens them. */
+async function openAdmin(name, insights) {
   let close = null;
   let left = false;
   leaveView = () => { left = true; close?.(); };
   main.replaceChildren(h('p.loading', 'Loading…'));
   try {
     const { adminView } = await import('./admin.js');
-    if (!left) close = adminView(main, name);
+    if (!left) close = adminView(main, name, insights);
   } catch { if (!left) main.replaceChildren(h('p.problem', 'Could not load this page. Check your connection and try again.')); }
 }
 
@@ -100,7 +100,7 @@ function drawHeader() {
       h('span.mark', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('span', 'Rackmates')),
     h('nav',
       h('a', { href: '/leaderboard', 'data-link': true, 'aria-current': here('/leaderboard') }, 'Leaderboard'),
-      app.user?.admin && h('a', { href: '/admin', 'data-link': true, 'aria-current': here('/admin') }, 'Admin'),
+      location.pathname.startsWith('/admin') && h('a', { href: '/admin', 'data-link': true, 'aria-current': here('/admin') }, 'Admin'),
       app.user
         ? h('a.me', { href: `/player/${app.user.name}`, 'data-link': true, 'aria-current': here(`/player/${app.user.name}`) }, avatar(app.user, 'small'), h('span', app.user.name))
         : h('a', { href: '/', 'data-link': true }, 'Sign in')),
@@ -108,6 +108,9 @@ function drawHeader() {
 }
 
 // ---------------------------------------------------------------- signing in
+
+/** The name of the site that had the link to Rackmates, if there was one. Not the page: only its name. */
+const foundOn = (() => { try { return new URL(document.referrer).hostname; } catch { return null; } })();
 
 /** Sign up or sign in. Opening a game link while signed out comes here first, then carries on to the game. */
 function authView(gameCode) {
@@ -127,7 +130,7 @@ function authView(gameCode) {
       button.disabled = true;
       problem.textContent = '';
       try {
-        const { user } = await api(mode, { name: name.value.trim(), password: password.value });
+        const { user } = await api(mode, { name: name.value.trim(), password: password.value, ...(creating && { from: gameCode ? 'invite' : foundOn }) });
         signedIn(user);
         route();
       } catch (error) {
@@ -452,6 +455,7 @@ async function homeView() {
       playing.replaceChildren(h('h2', 'Carry on playing'), h('ul.games', home.playing.map(gameInPlay)),
         home.playing.some((g) => clockFor(g.pace).slow) ? alertButton() : '');
       rest.replaceChildren(
+        ...(home.askAbout ? [askAbout()] : []),
         h('section.card', h('h2', 'Your record'), record(home.me)),
         h('section.card', h('h2', 'Recent games'), recentGames(home.recent, 'Your finished games will show up here.')),
       );
@@ -609,6 +613,8 @@ async function playerView(name) {
       const { player, badges, history, rivals, versusYou, blocked, recent } = page;
       document.title = `${player.name} · Rackmates`;
       const other = app.user && !player.you;
+      const about = player.you && aboutCard(await api('about'), 'About you', () => toast('Saved.'));
+      if (refresh !== current) return;
       box.replaceChildren(...[
         h('section.card',
           h('div.row', avatar(player, 'large'), h('h1', player.name), other && !player.blocked && starButton(player.name), h('span.grow'),
@@ -629,6 +635,7 @@ async function playerView(name) {
           h('p.muted', 'Who finished higher in the rated games they shared.')),
         h('section.card', h('h2', 'Recent games'), recentGames(recent, 'No finished games yet.'),
           app.user ? '' : h('p', link('/', 'Sign up or sign in'), ' to play and save your favourites.')),
+        player.you && about,
         player.you && blocked.length > 0 && h('section.card', h('h2', 'Blocked players'),
           h('ul.people', blocked.map((b) => h('li', link(`/player/${b}`, b), h('span.grow'),
             h('button.small', { type: 'button', onclick: () => block(b, false) }, 'Unblock'))))),
@@ -659,6 +666,35 @@ async function playerView(name) {
     } catch (error) { toast(error.message); }
   }
   await load();
+}
+
+/** Asked once, on the home page, after someone's first finished game. */
+function askAbout() {
+  const card = aboutCard({ age: null, gender: null }, 'Who plays Rackmates?', () => { card.remove(); toast('Thanks! You can change this on your profile.'); },
+    h('button.quiet', { type: 'button', async onclick() {
+      card.remove();
+      await api('about', {}).catch(() => {}); // blank answers, so that we don't ask again
+    } }, 'No thanks'));
+  return card;
+}
+
+/** Two optional questions. Leaving one blank removes an earlier answer. */
+function aboutCard({ age, gender }, title, done, ...more) {
+  const select = (label, name, choices, value) => h('label', label, h('select', { name },
+    h('option', { value: '' }, 'Rather not say'), Object.entries(choices).map(([v, text]) => h('option', { value: v, selected: v === value }, text))));
+  const button = h('button', { type: 'submit' }, 'Save');
+  return h('section.card', h('h2', title),
+    h('p', 'These are optional. Other players never see them, and they’re only shown to the people who run Rackmates as totals.'),
+    h('form.about', { async onsubmit(event) {
+      event.preventDefault();
+      const answers = new FormData(event.target);
+      button.disabled = true;
+      try {
+        await api('about', { age: answers.get('age') || null, gender: answers.get('gender') || null });
+        done();
+      } catch (error) { toast(error.message); }
+      button.disabled = false;
+    } }, select('Age', 'age', AGES, age), select('Gender', 'gender', GENDERS, gender), h('div.row', button, more)));
 }
 
 /** Badges earned, newest first. On your own page the ones still to earn are listed too. */
@@ -699,11 +735,14 @@ function privacyView() {
       'When you create an account, sign in, sign out or visit, and when someone types the wrong password for your account.',
       'The internet address (IP address) you used, with the town, region, country, time zone and network it seems to belong to. It isn’t your exact location.',
       'The kind of device, system, browser and language you used.',
-      'How long you had Rackmates on your screen each hour, and how much of that was in a game.',
-      'Who you’ve favourited and blocked, which games you’re in and who you’re playing.'),
-    h('p', `Addresses, devices, visits and screen time are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, fix problems and spot misuse.`),
+      'How long you had Rackmates on your screen each hour, and on which pages.',
+      'How you found Rackmates: a friend’s game link, or the name of the website that linked here.',
+      'Your age group and gender, if you choose to give them, but only added up with everyone else’s. You can change or remove your answers on your profile.',
+      'Who you’ve favourited and blocked, which games you’re in and who you’re playing.',
+      'When someone uses, or tries to use, the sign-in for the people who run Rackmates, with their address and device.'),
+    h('p', `Addresses, devices, visits, screen time and admin sign-ins are deleted after ${KEEP_ACTIVITY_DAYS} days. They’re used to see how the site is doing, understand what players enjoy, fix problems and spot misuse.`),
     part('Kept to make the site work',
-      'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies.',
+      'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies. The people who run Rackmates have one more, for their own sign-in.',
       'Your password, scrambled so that nobody can read it.',
       'An address for sending turn alerts to your device, if you turn them on.',
       'The moves in each game, deleted 30 days after it ends. Your scores and results stay with your account.',
@@ -712,12 +751,19 @@ function privacyView() {
       h('a', { href: 'https://github.com/l-kimani/rackmates' }, 'check how it works or ask a question on GitHub'), '.')));
 }
 
+/** The page on screen, as counted for screen time. The admin pages aren't, because that isn't someone playing. */
+function pageNow() {
+  if (document.body.classList.contains('in-game')) return 'game';
+  const [, first] = location.pathname.split('/');
+  return first === 'admin' ? null : { '': 'home', leaderboard: 'leaderboard', player: 'profile' }[first] ?? 'other';
+}
+
 // ---------------------------------------------------------------- start
 
 try {
   const { user } = await api('me');
   if (user) signedIn(user);
-  trackScreenTime((time) => app.hub?.send({ type: 'screen', ...time }), () => document.body.classList.contains('in-game'));
+  trackScreenTime((time) => app.hub?.send({ type: 'screen', ...time }), pageNow);
   route();
 } catch (error) {
   drawHeader();

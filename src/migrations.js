@@ -139,6 +139,34 @@ export const MIGRATIONS = [
     ) WITHOUT ROWID;
     CREATE INDEX screen_time_by_hour ON screen_time (hour);
   `),
+
+  // 8. Signing in to the admin pages with a passkey
+  (sql) => sql.exec(`
+    CREATE TABLE admin_passkeys (
+      id TEXT PRIMARY KEY, host TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, transports TEXT NOT NULL,
+      label TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER NOT NULL
+    );
+    CREATE TABLE admin_sessions (
+      token TEXT PRIMARY KEY, passkey TEXT NOT NULL, started_at INTEGER NOT NULL, seen_at INTEGER NOT NULL,
+      ip TEXT, country TEXT, region TEXT, city TEXT, browser TEXT, system TEXT, kind TEXT
+    );
+    CREATE TABLE admin_challenges (challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE TABLE admin_codes (digest TEXT PRIMARY KEY, used_at INTEGER NOT NULL);
+    CREATE TABLE admin_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT NOT NULL, passkey TEXT, at INTEGER NOT NULL,
+      ip TEXT, country TEXT, region TEXT, city TEXT, browser TEXT, system TEXT, kind TEXT
+    );
+    CREATE INDEX admin_log_by_time ON admin_log (at);
+  `),
+
+  // 9. Time on each page, how players found the site, and what they choose to say about themselves
+  (sql) => sql.exec(`
+    CREATE TABLE page_time (
+      user_id INTEGER NOT NULL, hour INTEGER NOT NULL, page TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (user_id, hour, page)
+    ) WITHOUT ROWID;
+    CREATE INDEX page_time_by_hour ON page_time (hour);
+    CREATE TABLE about (user_id INTEGER PRIMARY KEY, came_from TEXT, age TEXT, gender TEXT, asked_at INTEGER);
+  `),
 ];
 
 /** Bring a database up to date and return its new version. */
