@@ -167,6 +167,9 @@ export const MIGRATIONS = [
     CREATE INDEX page_time_by_hour ON page_time (hour);
     CREATE TABLE about (user_id INTEGER PRIMARY KEY, came_from TEXT, age TEXT, gender TEXT, asked_at INTEGER);
   `),
+
+  // 10. Players are no longer asked their age group and gender, so any answers go too
+  (sql) => sql.exec('ALTER TABLE about DROP COLUMN age; ALTER TABLE about DROP COLUMN gender; ALTER TABLE about DROP COLUMN asked_at;'),
 ];
 
 /** Bring a database up to date and return its new version. */

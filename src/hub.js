@@ -163,8 +163,6 @@ export class Hub extends DurableObject {
       case 'GET turns': return Response.json({ turns: this.turnsFor(Number(user.id)) });
       case 'POST avatar': return Response.json(this.setAvatar(user, body));
       case 'POST block': return Response.json(this.setBlock(user, body));
-      case 'GET about': return Response.json(About.read(this.sql, Number(user.id)));
-      case 'POST about': return Response.json(About.save(this.sql, Number(user.id), body, Date.now()));
       case 'GET push-key': return Response.json({ key: (await this.pushKeys()).publicKey });
       case 'POST push': return Response.json(this.setPush(user, body, url.origin));
       case 'POST games': return Response.json({ code: await this.startRoom(user, body) });
@@ -368,7 +366,6 @@ export class Hub extends DurableObject {
       blocked: this.blockedNames(id),
       playing: this.gamesFor(id, false, 10),
       recent: this.gamesFor(id, true, 10),
-      askAbout: About.shouldAsk(this.sql, id),
     };
   }
 

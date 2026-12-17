@@ -38,10 +38,6 @@ export function clockFor(pace) {
 export const LEVEL_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 export const REACTIONS = ['👏 Nice one!', '😮 Wow!', '😅 Ouch!', '🤏 So close!', '🍀 Good luck!', '🤝 Good game!'];
 
-/** What players can say about themselves if they want to. Changing a key loses the answers already saved under it. */
-export const AGES = { under18: 'Under 18', '18-24': '18 to 24', '25-34': '25 to 34', '35-44': '35 to 44', '45-54': '45 to 54', '55+': '55 or over' };
-export const GENDERS = { woman: 'Woman', man: 'Man', nonbinary: 'Non-binary', other: 'Another gender' };
-
 /** The pages screen time is counted on. */
 export const PAGES = { game: 'Games', home: 'Home', leaderboard: 'Leaderboard', profile: 'Profiles', other: 'Other pages' };
 

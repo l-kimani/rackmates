@@ -1,14 +1,12 @@
 // Author: l-kimani (https://github.com/l-kimani)
 // SPDX-License-Identifier: MIT
 
-// What the admin pages say about players as a whole: whether they come back, when and how they play, and who they are.
+// What the admin pages say about players as a whole: whether they come back, when and how they play, and where they come from.
 // Everything here only reads. The Hub checks who is asking before it calls any of it.
-import { AGES, GENDERS } from '../public/shared/options.js';
 import { HOUR } from './activity.js';
 import { startOfDay } from './admin.js';
 
 const DAY = 24 * HOUR;
-const FEWEST_ANSWERS = 5; // below this, totals could give away what one person said
 export const PERIODS = [7, 30, 90];
 
 const all = (sql, query, ...args) => sql.exec(query, ...args).toArray();
@@ -46,7 +44,6 @@ export function insights(sql, { now, offset, days }) {
          FROM devices WHERE last_at >= ?`, since),
       cities: top("SELECT city || '|' || COALESCE(country, '') AS name, COUNT(DISTINCT user_id) AS n FROM devices WHERE city IS NOT NULL AND last_at >= ?", since),
       cameFrom: top('SELECT a.came_from AS name, COUNT(*) AS n FROM about a JOIN users u ON u.id = a.user_id WHERE a.came_from IS NOT NULL AND u.created_at >= ?', since),
-      ages: answers(sql, 'age', AGES), genders: answers(sql, 'gender', GENDERS), fewest: FEWEST_ANSWERS,
     },
   };
 }
@@ -98,15 +95,7 @@ function using(sql, since) {
   };
 }
 
-/** What players chose to say about themselves, as totals only. Nothing but the number of answers until there are enough. */
-function answers(sql, column, choices) {
-  const rows = all(sql, `SELECT ${column} AS name, COUNT(*) AS n FROM about WHERE ${column} IS NOT NULL GROUP BY 1`);
-  const answered = rows.reduce((sum, r) => sum + r.n, 0);
-  const counts = new Map(rows.map((r) => [r.name, r.n]));
-  return { answered, list: answered < FEWEST_ANSWERS ? null : Object.keys(choices).map((name) => ({ name, n: counts.get(name) ?? 0 })) };
-}
-
-/** One player's habits over the last 30 days. What they said about themselves is left out on purpose. */
+/** One player's habits over the last 30 days. */
 export function habits(sql, id, { now, offset }) {
   const since = startOfDay(now, offset) - 29 * DAY;
   const sinceHour = Math.ceil(since / HOUR);

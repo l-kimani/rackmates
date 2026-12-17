@@ -4,8 +4,8 @@
 // /admin/insights: whether players come back, when and how they play, and who they are. src/insights.js does the counting.
 import { KINDS, countryName, figures, lasted, screenTime, shares, sum, table } from './admin-parts.js';
 import { dayName } from './daily-chart.js';
-import { h, plural } from './dom.js';
-import { AGES, GENDERS, PAGES, clockFor } from '../shared/options.js';
+import { h } from './dom.js';
+import { PAGES, clockFor } from '../shared/options.js';
 
 const PERIODS = { 7: 'Last 7 days', 30: 'Last 30 days', 90: 'Last 90 days' };
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -55,18 +55,12 @@ export function insightsPage(page, change) {
       h('p.muted', 'Average length leaves out games with a day for each turn. Favourites, avatars and alerts are counted for all time.')),
     h('section.card', h('h2', 'Who they are'),
       h('div.shares',
-        answers('Age', people.ages, AGES, people.fewest), answers('Gender', people.genders, GENDERS, people.fewest),
         part('How new players found us', people.cameFrom, source),
         part('Language', people.languages, (code) => (code ? languageName(code) : 'Unknown')),
         part('Town or city', people.cities, cityName)),
-      h('p.muted', 'Age and gender are optional, so they only describe the players who answered. Places come from internet addresses and can be wrong.')),
+      h('p.muted', 'Places come from internet addresses and can be wrong.')),
   ];
 }
-
-/** Totals of what players said, once there are enough answers that nobody's can be guessed. */
-const answers = (title, { answered, list }, choices, fewest) => (list
-  ? h('div', shares(title, list, (name) => choices[name]), h('p.muted', plural(answered, 'answer')))
-  : h('div', h('h3', title), h('p.muted', `${answered} of the ${fewest} answers needed. Totals show after that, so nobody’s answer can be guessed.`)));
 
 /** Hours of the week as shaded squares: the darker or brighter, the more time people spent. */
 function weekChart(grid) {

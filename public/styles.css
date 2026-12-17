@@ -123,8 +123,6 @@ nav a:hover, nav a[aria-current] { text-decoration: underline; }
 .tip b { font-size: 16px; }
 summary { cursor: pointer; color: var(--muted); font-size: 14px; min-height: 32px; align-content: center; }
 
-form.about { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); } form.about .row { grid-column: 1 / -1; }
-
 /* Admin and privacy */
 .admin { display: grid; gap: 18px; min-width: 0; }
 .admin .stack > button, .admin .card > button { justify-self: start; }
