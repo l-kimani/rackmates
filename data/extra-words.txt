@@ -52,7 +52,11 @@ oof
 pho
 phos
 pir
+po
+poa
+poas
 poo
+pos
 pwn
 qi
 qis
@@ -61,6 +65,7 @@ ramens
 reos
 rez
 rezzes
+soz
 staycation
 staycations
 sudoku
