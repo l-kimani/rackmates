@@ -224,6 +224,7 @@ Every public site is visited by programs looking for mistakes to use. This is wh
   so it is a brake on floods and not an exact count. Pages, scripts and styles don't count.
 - **Sign-in tries are limited** to 10 for one name from one connection in 15 minutes, 100 from one connection in 15 minutes,
   and 100 for one name from everywhere in an hour. New accounts are limited to 20 an hour from one connection.
+- **Security headers** come from `public/_headers` for pages and files, and from `src/worker.js` for everything else.
 - **A connection** is one IPv4 address, or one block of IPv6 addresses (`networkOf()` in `src/visitor.js`).
 
 Firewall rules in Cloudflare's dashboard cover playrackmates.com but not the old workers.dev address. The limits above cover both.

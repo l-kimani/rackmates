@@ -80,6 +80,13 @@ for (const path of ['/', '/leaderboard', '/privacy', '/admin', '/admin/insights'
 }
 for (const path of ['/.env', '/.git/config', '/wp-login.php', '/admin/config.php', '/js/nothing.js', '/_redirects']) assert.equal((await fetch(BASE + path)).status, 404, path);
 assert.match(await (await fetch(`${BASE}/robots.txt`)).text(), /^User-agent/m);
+for (const path of ['/leaderboard', '/api/me', '/api/leaderboard', '/api/nothing', '/api/admin/overview', '/ws/nothing']) {
+  const { headers } = await fetch(BASE + path);
+  assert.equal(headers.get('x-content-type-options'), 'nosniff', path);
+  assert.match(headers.get('strict-transport-security') ?? '', /^max-age=\d+/, path);
+  assert.match(headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/, path);
+  if (path !== '/leaderboard') assert.equal(headers.get('cache-control'), 'no-store', path);
+}
 step('every page opens, and addresses that do not exist say so');
 
 // --- accounts
