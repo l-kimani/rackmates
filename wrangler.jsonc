@@ -6,7 +6,7 @@
   "workers_dev": true,
   "assets": {
     "directory": "public",
-    "not_found_handling": "single-page-application",
+    "not_found_handling": "404-page",
     "run_worker_first": ["/api/*", "/ws/*"]
   },
   "durable_objects": {
@@ -16,5 +16,7 @@
     ]
   },
   "kv_namespaces": [{ "binding": "WORDS", "id": "695bb0ae0314454dbf68e73d0770fc0f" }],
+  // Requests each address may make to /api and /ws in a minute, counted by each Cloudflare location. Plenty for people sharing one.
+  "ratelimits": [{ "name": "REQUESTS", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub", "Room"] }]
 }

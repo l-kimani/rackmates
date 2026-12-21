@@ -19,6 +19,23 @@ export function visitorOf(request) {
   };
 }
 
+/**
+ * The connection to count for limits. One home or server is given a whole block of IPv6 addresses (a /64) and could use a
+ * new one for every try, so those count as one.
+ */
+export function networkOf(address) {
+  if (!address) return 'local';
+  if (!address.includes(':') || address.includes('.')) return address;
+  const [start, end] = address.toLowerCase().split('::');
+  const parts = start ? start.split(':') : [];
+  if (end !== undefined) {
+    const rest = end ? end.split(':') : [];
+    while (parts.length + rest.length < 8) parts.push('0');
+    parts.push(...rest);
+  }
+  return `${parts.slice(0, 4).map((p) => p.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
 /** Always call this before handing a request to the Hub: it replaces anything the browser put there. */
 export const setVisitor = (headers, visitor) => headers.set(HEADER, encodeURIComponent(JSON.stringify(visitor)));
 export const visitorFrom = (request) => JSON.parse(decodeURIComponent(request.headers.get(HEADER)));

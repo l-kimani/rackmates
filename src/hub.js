@@ -20,7 +20,7 @@ import { periodBounds } from './periods.js';
 import { Problem } from './problem.js';
 import { createKeys, pushRequest, validEndpoint } from './push.js';
 import { newRatings } from './rating.js';
-import { visitorFrom } from './visitor.js';
+import { networkOf, visitorFrom } from './visitor.js';
 
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MINUTE = 60_000;
@@ -150,7 +150,7 @@ export class Hub extends DurableObject {
     // A passkey's answer is longer than anything a player sends
     const body = request.method === 'POST' ? await readJson(request, url.pathname.startsWith('/api/admin/') ? 20_000 : 2000) : {};
     const key = `${request.method} ${url.pathname.slice('/api/'.length)}`;
-    const address = request.headers.get('CF-Connecting-IP') ?? 'local';
+    const address = networkOf(request.headers.get('CF-Connecting-IP'));
 
     if (key === 'POST signup') return this.signUp(request, body, address);
     if (key === 'POST signin') return this.signIn(request, body, address);
@@ -201,7 +201,7 @@ export class Hub extends DurableObject {
     return this.openSession(request, { id: row.id, name, avatar: null }, 'signup');
   }
 
-  /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection. */
+  /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection, and by name from everywhere. */
   async signIn(request, { name, password }, address) {
     if (typeof name !== 'string' || typeof password !== 'string' || password.length > 200) {
       throw new Problem('Enter your username and password.');
@@ -210,6 +210,7 @@ export class Hub extends DurableObject {
     const tooMany = 'Too many tries. Wait 15 minutes and try again.';
     this.spend(key, 10, 15 * MINUTE, tooMany);
     this.spend(`signin|${address}`, 100, 15 * MINUTE, tooMany);
+    this.spend(`signin||${name.toLowerCase().slice(0, 32)}`, 100, 60 * MINUTE, 'Too many tries. Wait an hour and try again.');
     const user = this.one('SELECT id, name, avatar, password FROM users WHERE name_key = ?', name.toLowerCase());
     if (!user || !(await passwordMatches(password, user.password))) {
       // Only for real accounts: people sometimes type their password in the wrong box

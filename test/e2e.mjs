@@ -72,6 +72,16 @@ async function playOut(players, sockets) {
 const [ann, ben, cat, dan, eve] = ['Ann', 'Ben', 'Cat', 'Dan', 'Eve'].map((n) => new Player(n));
 const everyone = [ann, ben, cat, dan, eve];
 
+// --- pages
+for (const path of ['/', '/leaderboard', '/privacy', '/admin', '/admin/insights', '/admin/player/Ann', '/player/Ann', '/player/Ann/', '/game/ABC234', '/game/ABC234/']) {
+  const res = await fetch(BASE + path);
+  assert.equal(res.status, 200, path);
+  assert.match(await res.text(), /js\/app\.js/, path);
+}
+for (const path of ['/.env', '/.git/config', '/wp-login.php', '/admin/config.php', '/js/nothing.js', '/_redirects']) assert.equal((await fetch(BASE + path)).status, 404, path);
+assert.match(await (await fetch(`${BASE}/robots.txt`)).text(), /^User-agent/m);
+step('every page opens, and addresses that do not exist say so');
+
 // --- accounts
 assert.equal((await ann.call('signup', { name: 'x', password: 'longenough' })).status, 400);
 assert.equal((await ann.call('signup', { name: ann.name, password: 'short' })).status, 400);

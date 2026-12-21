@@ -9,6 +9,7 @@ table of what each file does.
 - [Messages and requests](#messages-and-requests)
 - [What is stored, and for how long](#what-is-stored-and-for-how-long)
 - [The admin pages](#the-admin-pages)
+- [Unwanted traffic](#unwanted-traffic)
 - [The old address](#the-old-address)
 - [The dictionary](#the-dictionary)
 - [The browser side](#the-browser-side)
@@ -211,6 +212,21 @@ The Hub checks for an admin on every request, in `admin()` in `src/hub.js`.
 
 `src/insights.js` works out everything on `/admin/insights`. Most of it comes from what the game needs anyway. A player came
 back "after 7 days" if they were here at any time 7 days or more after joining.
+
+## Unwanted traffic
+
+Every public site is visited by programs looking for mistakes to use. This is what they meet here:
+
+- **Only real pages exist.** `public/_redirects` lists the addresses that `route()` in `public/js/app.js` draws. Anything
+  else, such as `/.env` or `/wp-login.php`, gets a 404. A new page has to be added in both places.
+- **Requests are limited.** One connection can make 300 requests a minute to `/api` and `/ws` (`ratelimits` in
+  `wrangler.jsonc`, checked in `src/worker.js` before the Hub is involved). Cloudflare counts this in each of its locations,
+  so it is a brake on floods and not an exact count. Pages, scripts and styles don't count.
+- **Sign-in tries are limited** to 10 for one name from one connection in 15 minutes, 100 from one connection in 15 minutes,
+  and 100 for one name from everywhere in an hour. New accounts are limited to 20 an hour from one connection.
+- **A connection** is one IPv4 address, or one block of IPv6 addresses (`networkOf()` in `src/visitor.js`).
+
+Firewall rules in Cloudflare's dashboard cover playrackmates.com but not the old workers.dev address. The limits above cover both.
 
 ## The old address
 

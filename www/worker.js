@@ -7,6 +7,7 @@ export default {
   fetch(request) {
     const url = new URL(request.url);
     url.protocol = 'https:';
+    url.port = '';
     url.hostname = url.hostname.replace(/^www\./, '');
     return Response.redirect(url, 301);
   },
