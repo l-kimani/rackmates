@@ -83,6 +83,8 @@ nav a { text-decoration: none; white-space: nowrap; font-weight: 600; overflow: 
 nav a:not(.me) { flex: none; }
 nav .me { display: flex; align-items: center; gap: 8px; } nav .me span:last-child { overflow: hidden; text-overflow: ellipsis; }
 nav a:hover, nav a[aria-current] { text-decoration: underline; }
+nav .quit { flex: none; }
+@media (max-width: 480px) { nav .quit:not([hidden]) ~ a[href="/leaderboard"] { display: none; } }
 
 /* Phones have no room for a player's name as well as the link shown on the admin pages */
 @media (max-width: 480px) { nav a[href="/admin"] ~ .me > span:last-child { position: absolute; width: 1px; clip-path: inset(50%); } }
@@ -329,7 +331,6 @@ aside { display: grid; gap: 14px; min-width: 0; align-content: start; }
 .log li { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .log b[class] { box-shadow: inset 0 -.4em var(--p); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .log b[class] { box-shadow: inset 0 -2px var(--p); } }
-aside > .quiet { justify-self: start; padding-left: 0; }
 .result { background: var(--surface); border-radius: 16px; padding: 20px; display: grid; gap: 12px; }
 
 /* Dialogs and messages */

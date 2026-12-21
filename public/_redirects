@@ -1,0 +1,16 @@
+# The pages that public/js/app.js draws. They all start from the same file. Any other address is a 404, so that programs
+# looking for things like /wp-login.php are told no. Add new pages here as well as to route() in app.js.
+/leaderboard/ /leaderboard 301
+/privacy/ /privacy 301
+/leaderboard / 200
+/privacy / 200
+/admin / 200
+/admin/ / 200
+/admin/insights / 200
+/admin/insights/ / 200
+/admin/player/:name / 200
+/admin/player/:name/ / 200
+/game/:code / 200
+/game/:code/ / 200
+/player/:name / 200
+/player/:name/ / 200

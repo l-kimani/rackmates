@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { checkUsername } from '../src/auth.js';
 import { periodBounds } from '../src/periods.js';
 import { createKeys, pushRequest, validEndpoint } from '../src/push.js';
+import { networkOf } from '../src/visitor.js';
 
 test('offensive usernames are refused however they are dressed up, and ordinary names are not', () => {
   for (const name of ['FuckYou', 'f_u_c_k', 'sh1thead', 'big_shit_99']) assert.match(checkUsername(name) ?? '', /offend/, name);
@@ -13,6 +14,16 @@ test('offensive usernames are refused however they are dressed up, and ordinary 
     assert.equal(checkUsername(name), null, name);
   }
   assert.match(checkUsername('Computer'), /reserved/);
+});
+
+test('one IPv6 connection cannot pass for many, and other addresses stay apart', () => {
+  const same = ['2001:db8:12:3400::1', '2001:0db8:0012:3400:ffff:1:2:3', '2001:DB8:12:3400::'];
+  assert.equal(new Set(same.map(networkOf)).size, 1);
+  assert.notEqual(networkOf('2001:db8:12:3401::1'), networkOf(same[0]));
+  assert.equal(networkOf('2001:db8::1'), '2001:db8:0:0::/64');
+  assert.equal(networkOf('203.0.113.7'), '203.0.113.7');
+  assert.equal(networkOf('::ffff:203.0.113.7'), '::ffff:203.0.113.7');
+  assert.equal(networkOf(null), 'local');
 });
 
 test('weeks start on Monday and months on the 1st', () => {

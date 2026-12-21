@@ -24,7 +24,7 @@ const app = {
   favourites: new Map(), // lower-case name -> { name, online }
   blocked: new Set(), // lower-case names
   queue: null, // { size, waiting, since } while looking for players
-  go, toast, setFavourite, inviteTo, newGame, playComputer, starButton, alertButton,
+  go, toast, setFavourite, inviteTo, newGame, playComputer, starButton, alertButton, headerButton,
 };
 let leaveView = null; // cleans up the current screen
 let refresh = null; // redraws the current screen when favourites or the queue change
@@ -106,6 +106,9 @@ function drawHeader() {
         : h('a', { href: '/', 'data-link': true }, 'Sign in')),
   );
 }
+
+/** Put a button of the current screen's own in the header. It goes when the screen does. */
+function headerButton(button) { header.querySelector('nav').prepend(button); }
 
 // ---------------------------------------------------------------- signing in
 

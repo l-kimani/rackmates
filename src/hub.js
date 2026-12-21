@@ -20,7 +20,7 @@ import { periodBounds } from './periods.js';
 import { Problem } from './problem.js';
 import { createKeys, pushRequest, validEndpoint } from './push.js';
 import { newRatings } from './rating.js';
-import { visitorFrom } from './visitor.js';
+import { networkOf, visitorFrom } from './visitor.js';
 
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MINUTE = 60_000;
@@ -61,6 +61,13 @@ export class Hub extends DurableObject {
       );
       for (const id of playerIds) this.sql.exec('INSERT OR IGNORE INTO seats (user_id, code) VALUES (?, ?)', Number(id), code);
     });
+  }
+
+  /** These players are out of a game that is still going. Nobody who leaves can win, and `recordFinish` fills in the rest. */
+  playersLeft(code, playerIds) {
+    for (const id of playerIds) {
+      this.sql.exec(`UPDATE seats SET outcome = 'loss' WHERE user_id = ? AND code = ? AND outcome IS NULL`, Number(id), code);
+    }
   }
 
   /** A slow game has reached this player's turn. */
@@ -143,7 +150,7 @@ export class Hub extends DurableObject {
     // A passkey's answer is longer than anything a player sends
     const body = request.method === 'POST' ? await readJson(request, url.pathname.startsWith('/api/admin/') ? 20_000 : 2000) : {};
     const key = `${request.method} ${url.pathname.slice('/api/'.length)}`;
-    const address = request.headers.get('CF-Connecting-IP') ?? 'local';
+    const address = networkOf(request.headers.get('CF-Connecting-IP'));
 
     if (key === 'POST signup') return this.signUp(request, body, address);
     if (key === 'POST signin') return this.signIn(request, body, address);
@@ -194,7 +201,7 @@ export class Hub extends DurableObject {
     return this.openSession(request, { id: row.id, name, avatar: null }, 'signup');
   }
 
-  /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection. */
+  /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection, and by name from everywhere. */
   async signIn(request, { name, password }, address) {
     if (typeof name !== 'string' || typeof password !== 'string' || password.length > 200) {
       throw new Problem('Enter your username and password.');
@@ -203,6 +210,7 @@ export class Hub extends DurableObject {
     const tooMany = 'Too many tries. Wait 15 minutes and try again.';
     this.spend(key, 10, 15 * MINUTE, tooMany);
     this.spend(`signin|${address}`, 100, 15 * MINUTE, tooMany);
+    this.spend(`signin||${name.toLowerCase().slice(0, 32)}`, 100, 60 * MINUTE, 'Too many tries. Wait an hour and try again.');
     const user = this.one('SELECT id, name, avatar, password FROM users WHERE name_key = ?', name.toLowerCase());
     if (!user || !(await passwordMatches(password, user.password))) {
       // Only for real accounts: people sometimes type their password in the wrong box
@@ -388,11 +396,11 @@ export class Hub extends DurableObject {
       .sort((a, b) => b.online - a.online);
   }
 
-  /** A player's current or finished games, with the ones waiting for them first. */
+  /** A player's current or finished games, with the ones waiting for them first. A current game they have left is in neither. */
   gamesFor(id, finished, limit) {
     const games = this.all(
       `SELECT g.*, s.score, s.outcome, s.rating_change FROM seats s JOIN games g ON g.code = s.code
-       WHERE s.user_id = ? AND g.finished_at IS ${finished ? 'NOT NULL' : 'NULL'}
+       WHERE s.user_id = ? AND g.finished_at IS ${finished ? 'NOT NULL' : 'NULL AND s.outcome IS NULL'}
        ORDER BY ${finished ? 'g.finished_at DESC' : 'g.turn_user = s.user_id DESC, g.started_at DESC'} LIMIT ?`, id, limit,
     );
     return games.map((g) => ({

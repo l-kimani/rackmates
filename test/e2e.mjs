@@ -72,6 +72,23 @@ async function playOut(players, sockets) {
 const [ann, ben, cat, dan, eve] = ['Ann', 'Ben', 'Cat', 'Dan', 'Eve'].map((n) => new Player(n));
 const everyone = [ann, ben, cat, dan, eve];
 
+// --- pages
+for (const path of ['/', '/leaderboard', '/privacy', '/admin', '/admin/insights', '/admin/player/Ann', '/player/Ann', '/player/Ann/', '/game/ABC234', '/game/ABC234/']) {
+  const res = await fetch(BASE + path);
+  assert.equal(res.status, 200, path);
+  assert.match(await res.text(), /js\/app\.js/, path);
+}
+for (const path of ['/.env', '/.git/config', '/wp-login.php', '/admin/config.php', '/js/nothing.js', '/_redirects']) assert.equal((await fetch(BASE + path)).status, 404, path);
+assert.match(await (await fetch(`${BASE}/robots.txt`)).text(), /^User-agent/m);
+for (const path of ['/leaderboard', '/api/me', '/api/leaderboard', '/api/nothing', '/api/admin/overview', '/ws/nothing']) {
+  const { headers } = await fetch(BASE + path);
+  assert.equal(headers.get('x-content-type-options'), 'nosniff', path);
+  assert.match(headers.get('strict-transport-security') ?? '', /^max-age=\d+/, path);
+  assert.match(headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/, path);
+  if (path !== '/leaderboard') assert.equal(headers.get('cache-control'), 'no-store', path);
+}
+step('every page opens, and addresses that do not exist say so');
+
 // --- accounts
 assert.equal((await ann.call('signup', { name: 'x', password: 'longenough' })).status, 400);
 assert.equal((await ann.call('signup', { name: ann.name, password: 'short' })).status, 400);
@@ -197,6 +214,28 @@ assert.equal(a.state.result.counted, false);
 await wait(200);
 assert.equal((await ann.call('home')).me.games, 1);
 step('resigning ends a two-player game, and an unplayed game does not count');
+{
+  const { code: c } = await ann.call('games', {});
+  const host = await ann.open(`/ws/game/${c}`).ready;
+  const quitter = await ben.open(`/ws/game/${c}`).ready;
+  const third = await cat.open(`/ws/game/${c}`).ready;
+  await host.next((x) => x.type === 'state' && x.game.players.length === 3);
+  host.send({ type: 'start' });
+  await quitter.next((x) => x.type === 'state' && x.game.status === 'playing');
+  await wait(200);
+  const listed = async (p) => (await p.call('home')).playing.some((g) => g.code === c);
+  assert.ok(await listed(ben));
+  quitter.send({ type: 'resign' });
+  await quitter.next((x) => x.type === 'state' && !x.game.players[x.game.you].active);
+  await wait(200);
+  assert.equal(quitter.state.status, 'playing');
+  assert.deepEqual([await listed(ann), await listed(ben), await listed(cat)], [true, false, true]);
+  third.send({ type: 'resign' });
+  await host.next((x) => x.type === 'state' && x.game.status === 'finished');
+  await wait(200);
+  assert.equal((await ben.call('home')).recent[0].code, c);
+}
+step('quitting a bigger game takes it off your home screen while the others play on');
 
 // --- weekly and monthly boards, head to head
 for (const period of ['week', 'month']) {

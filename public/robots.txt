@@ -1,0 +1,5 @@
+# Search engines may list the home page and the leaderboard, but not people or games.
+User-agent: *
+Disallow: /api/
+Disallow: /game/
+Disallow: /player/

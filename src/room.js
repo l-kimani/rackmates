@@ -214,8 +214,21 @@ export class Room extends DurableObject {
   }
 
   async report() {
+    await this.reportGone();
     if (this.game?.status === 'finished') await this.reportFinish();
     else if (this.game?.status === 'playing' && Game.paceOf(this.game).slow) await this.reportTurn();
+  }
+
+  /** Someone quit or ran out of time while the others play on, so the Hub takes the game off their home screen. */
+  async reportGone() {
+    if (this.game?.status !== 'playing') return; // a finished game has its own report
+    const gone = this.game.players.filter((p) => !p.active && !p.computer && !p.goneReported);
+    if (!gone.length) return;
+    try {
+      await this.hub().playersLeft(this.game.code, gone.map((p) => p.id));
+      for (const p of gone) p.goneReported = true;
+      this.ctx.storage.kv.put('game', this.game);
+    } catch (error) { console.error('leaver not reported; the next turn will try again', error); }
   }
 
   /** In slow games people come and go, so the Hub is told whose turn it is and lets them know. */
