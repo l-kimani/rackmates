@@ -37,7 +37,6 @@ ja
 ki
 ko
 laned
-leh
 lol
 lor
 mado
@@ -62,8 +61,6 @@ oi
 oik
 ok
 oks
-oni
-onis
 oof
 pho
 phos
@@ -113,12 +110,10 @@ vlogger
 vloggers
 vlogging
 vlogs
-vod
 vom
 wah
 wifi
 wifis
-xe
 za
 zas
 ze

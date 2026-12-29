@@ -324,6 +324,7 @@ laney
 lcan
 le
 lef
+leh
 les
 lew
 lhit
@@ -420,6 +421,8 @@ odo
 ofe
 og
 ol
+oni
+onis
 onu
 osew
 oso
@@ -682,6 +685,7 @@ vix
 vo
 vob
 voc
+vod
 voic
 voil
 volum
@@ -742,6 +746,7 @@ wup
 wze
 xa
 xavo
+xe
 xiz
 xo
 yapva
