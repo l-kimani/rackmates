@@ -15,6 +15,7 @@ duh
 econ
 eek
 emo
+ep
 erm
 ew
 eww
@@ -29,6 +30,7 @@ gi
 gif
 gifs
 gis
+har
 influencer
 influencers
 ja
@@ -83,11 +85,13 @@ rez
 rezzes
 sav
 savs
+sig
 soh
 sohs
 soz
 staycation
 staycations
+sud
 sudoku
 sudokus
 te
