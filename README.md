@@ -77,8 +77,8 @@ common things. This is what each file is for:
 | `data/extra-words.txt` | Words added by hand |
 
 Words the game refuses are kept for 120 days in a private store (the `WORDS` KV namespace) with how often they were
-tried, and nothing about who or which game. `npm run refused` lists the undecided ones with their Wiktionary meanings.
-`npm run refused -- add WORD` accepts words, which work in live games within about a minute without a deploy, and
+tried, and nothing about who or which game. `npm run refused` lists the undecided ones with what Wiktionary and the Mac's own dictionary say.
+`npm run refused -- add WORD` accepts words the Mac's dictionary confirms (so it needs a Mac with Apple's Swift tools), which work in live games within about a minute without a deploy, and
 `npm run refused -- reject WORD` stops them being listed again.
 
 To add words, put them in `data/extra-words.txt` and run `npm run words`. That rebuilds `words.bin` (every
