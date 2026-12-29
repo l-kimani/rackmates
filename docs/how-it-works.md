@@ -254,6 +254,10 @@ lets the computer players try only letters that lead somewhere. `scripts/build-d
 `npm run refused` goes through words players tried. Words accepted there work straight away through the `WORDS` store, and
 are also put in `extra-words.txt` so that the next deploy includes them.
 
+Not every word players try is real, so `add` takes only words that the dictionary in macOS confirms, and refuses the lot if
+one is in doubt. `scripts/confirm.mjs` makes that call: an abbreviation, a prefix or an entry for a different word doesn't
+count. After checking a word by hand, `npm run refused -- add-anyway WORD` accepts it regardless.
+
 ## The browser side
 
 There is no framework. `h()` in `public/js/dom.js` makes elements, and always adds text as text, so a username can never

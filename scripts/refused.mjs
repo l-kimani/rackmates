@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 // Looks after words players tried that the game refused.
-//   npm run refused                     list the ones nobody has decided on, with their Wiktionary meanings
+//   npm run refused                     list the ones nobody has decided on, with what two dictionaries say about them
 //   npm run refused -- add floofy ...   accept words: they work in live games within about a minute, with no deploy
+//                                       Words the Mac's own dictionary can't confirm are left out. To accept one anyway, after
+//                                       checking it yourself, use: npm run refused -- add-anyway floofy
 //   npm run refused -- reject xqzt ...  remember that these are not words, so they are not listed again
 // Set WORDS_LOCAL to a wrangler --persist-to folder to use a local copy's store instead of the live one.
 import { execFileSync } from 'node:child_process';
@@ -11,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { confirm, stemsOf } from './confirm.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const at = (name) => join(root, 'data', name);
@@ -34,12 +37,19 @@ if (command === 'list') {
     .filter(({ word }) => /^[a-z]{2,15}$/.test(word) && !decided.has(word))
     .sort((a, b) => b.times - a.times || b.last - a.last);
   console.log(`${waiting.length} refused words to look at`);
+  const words = waiting.map(({ word }) => word);
+  const [said, wiktionary] = [macDictionary(words), await meanings(words)];
   for (const { word, times, last } of waiting) {
     console.log(`\n${word} (tried in ${times} game${times > 1 ? 's' : ''}, last ${new Date(last).toISOString().slice(0, 10)})`);
-    for (const line of await meanings(word)) console.log(`  ${line}`);
-    await pause(300);
+    console.log(`  Mac dictionary: ${{ yes: 'has it', form: 'has a word this is a form of', no: 'cannot confirm it' }[confirm(word, said)]}`);
+    for (const line of wiktionary.get(word)) console.log(`  Wiktionary: ${line}`);
   }
-} else if (command === 'add' && given.length) {
+} else if (['add', 'add-anyway'].includes(command) && given.length) {
+  if (command === 'add') {
+    const said = macDictionary(given);
+    const unsure = given.filter((w) => !dictionary.has(w) && confirm(w, said) === 'no');
+    if (unsure.length) throw new Error(`Nothing was added. The Mac dictionary cannot confirm: ${unsure.join(' ')}`);
+  }
   const fresh = given.filter((w) => !dictionary.has(w));
   writeFileSync(at('extra-words.txt'), `${[...new Set([...read('extra-words.txt'), ...fresh])].sort().join('\n')}\n`);
   writeFileSync(at('not-words.txt'), `${read('not-words.txt').filter((w) => !given.includes(w)).join('\n')}\n`);
@@ -58,20 +68,51 @@ if (command === 'list') {
   writeFileSync(at('not-words.txt'), `${[...new Set([...read('not-words.txt'), ...given])].sort().join('\n')}\n`);
   console.log(`Rejected: ${given.join(' ')}`);
 } else {
-  throw new Error('Use: list, add WORD ..., or reject WORD ...');
+  throw new Error('Use: list, add WORD ..., add-anyway WORD ..., or reject WORD ...');
 }
 
-/** What Wiktionary says an English word means, as short plain lines. */
-async function meanings(word) {
+/** What the dictionary on this Mac says about each word and the words it could be a form of. Other computers don't have it. */
+function macDictionary(words) {
+  if (!words.length) return new Map();
+  const asked = [...new Set(words.flatMap((w) => [w, ...stemsOf(w)]))];
   try {
-    const response = await fetch(`https://en.wiktionary.org/api/rest_v1/page/definition/${word}`, {
-      headers: { 'User-Agent': 'word-game-dictionary-check/1.0' }, signal: AbortSignal.timeout(15_000),
-    });
-    if (response.status === 404) return ['No entry in Wiktionary.'];
-    if (!response.ok) return [`Wiktionary could not be read (${response.status}). Decide another day.`];
-    const lines = ((await response.json()).en ?? []).filter((e) => e.language === 'English').flatMap((e) =>
-      e.definitions.map((d) => d.definition.replace(/<(style|script)[^]*?<\/\1>/g, '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim())
-        .filter(Boolean).slice(0, 4).map((text) => `${e.partOfSpeech}: ${text.slice(0, 200)}`));
-    return lines.length ? lines : ['In Wiktionary, but not as an English word.'];
-  } catch (error) { return [`Wiktionary could not be read (${error.message}). Decide another day.`]; }
+    const out = execFileSync('swift', [join(root, 'scripts', 'mac-dictionary.swift'), ...asked], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return new Map(out.split('\n').filter(Boolean).map((line) => line.split('\t')));
+  } catch (error) { throw new Error(`The Mac dictionary could not be read, so no words can be confirmed: ${error.message.split('\n')[0]}`); }
+}
+
+/** What Wiktionary says each word means in English, as short plain lines. Asks for 50 at a time: it blocks anyone who asks one by one. */
+async function meanings(words) {
+  const found = new Map();
+  for (let i = 0; i < words.length; i += 50) {
+    const some = words.slice(i, i + 50);
+    if (i) await pause(2000);
+    try {
+      const query = new URLSearchParams({
+        action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main', format: 'json', formatversion: 2, titles: some.join('|'),
+      });
+      const response = await fetch(`https://en.wiktionary.org/w/api.php?${query}`, {
+        headers: { 'User-Agent': 'word-game-dictionary-check/1.0' }, signal: AbortSignal.timeout(40_000),
+      });
+      if (!response.ok) throw new Error(response.status);
+      const pages = new Map((await response.json()).query.pages.map((p) => [p.title, p.revisions?.[0].slots.main.content]));
+      for (const word of some) found.set(word, englishIn(pages.get(word)));
+    } catch (error) { for (const word of some) found.set(word, [`could not be read (${error.message}). Decide another day.`]); }
+  }
+  return found;
+}
+
+/** The English meanings on a Wiktionary page. Labels such as {{lb|en|obsolete}} are left in, because they matter here. */
+function englishIn(page) {
+  if (!page) return ['no entry.'];
+  const english = page.split(/^(?===[^=])/m).find((part) => /^==\s*English\s*==/.test(part));
+  if (!english) return ['has it, but not as an English word.'];
+  const lines = [];
+  let part = '';
+  for (const line of english.split('\n')) {
+    const heading = line.match(/^=+\s*([^=]+?)\s*=+$/);
+    if (heading) part = heading[1];
+    else if (/^#+ ?[^:*#]/.test(line)) lines.push(`${part}: ${line.replace(/^#+ ?/, '').replace(/\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g, '$1').slice(0, 200)}`);
+  }
+  return lines.length ? lines.slice(0, 6) : ['has an English entry with no meanings.'];
 }
