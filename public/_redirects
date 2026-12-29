@@ -10,6 +10,10 @@
 /admin/insights/ / 200
 /admin/player/:name / 200
 /admin/player/:name/ / 200
+/finish / 200
+/forgot / 200
+/reset / 200
+/confirm / 200
 /game/:code / 200
 /game/:code/ / 200
 /player/:name / 200

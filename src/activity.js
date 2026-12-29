@@ -38,7 +38,7 @@ export function seen(sql, session, userId, visitor, now) {
     session, userId, now, now, ...values).id;
 }
 
-/** Add to a player's activity: `signup`, `signin`, `signin-failed`, `signout` or `visit`. */
+/** Add to a player's activity: `signup`, `signin`, `signin-failed`, `signout`, `visit`, or a change to how they get in: see src/accounts.js. */
 export function note(sql, what, userId, deviceId, visitor, now) {
   sql.exec(
     'INSERT INTO activity (what, user_id, device_id, at, until, ip, country, region, city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

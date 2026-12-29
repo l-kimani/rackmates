@@ -6,6 +6,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { validAvatar } from '../public/shared/avatars.js';
 import { LEVEL_NAMES, MOVED, clockFor } from '../public/shared/options.js';
 import * as About from './about.js';
+import { Accounts } from './accounts.js';
 import * as Activity from './activity.js';
 import * as Admin from './admin.js';
 import * as AdminAuth from './admin-auth.js';
@@ -20,6 +21,7 @@ import { periodBounds } from './periods.js';
 import { Problem } from './problem.js';
 import { createKeys, pushRequest, validEndpoint } from './push.js';
 import { newRatings } from './rating.js';
+import * as Tickets from './tickets.js';
 import { networkOf, visitorFrom } from './visitor.js';
 
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -34,6 +36,7 @@ export class Hub extends DurableObject {
     this.lastInvite = new Map();
     this.periodCache = new Map();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    this.accounts = new Accounts(this);
     const version = ctx.storage.kv.get('schema') ?? 0;
     if (version < MIGRATIONS.length) {
       ctx.storage.transactionSync(() => ctx.storage.kv.put('schema', migrate(this.sql, version)));
@@ -140,7 +143,7 @@ export class Hub extends DurableObject {
     try {
       return await this.route(request, url);
     } catch (error) {
-      if (error instanceof Problem) return Response.json({ error: error.message }, { status: error.status });
+      if (error instanceof Problem) return Response.json({ ...error.more, error: error.message }, { status: error.status });
       console.error(error);
       return Response.json({ error: 'Something went wrong on our side. Please try again.' }, { status: 500 });
     }
@@ -161,7 +164,9 @@ export class Hub extends DurableObject {
     if (key === 'GET move' && url.origin === MOVED.from) return Move.goTo(await Move.leave(url.searchParams.get('to'), user?.id ?? null, Date.now()));
     if (key === 'GET arrive' && url.origin === MOVED.to) return this.arrive(request, url, user);
     if (user) this.noteSeen(user, request);
-    if (key === 'GET me') return Response.json({ user: user && this.me(user) });
+    if (key === 'GET me') return Response.json({ user: user && this.me(user), offers: this.accounts.offers() });
+    const answer = await this.accounts.route(key, request, url, body, address, user);
+    if (answer) return answer;
     if (key === 'GET leaderboard') return Response.json(this.leaderboard(user, url.searchParams.get('period')));
     if (key === 'GET player') return Response.json(this.profile(user, url.searchParams.get('name') ?? ''));
     if (!user) throw new Problem('Sign in to do that.', 401);
@@ -183,26 +188,28 @@ export class Hub extends DurableObject {
   async signUp(request, { name, password, from }, address) {
     const problem = checkUsername(name) ?? checkPassword(password);
     if (problem) throw new Problem(problem);
-    const taken = () => new Problem(`The username ${name} is taken. Try another.`, 409);
-    if (this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase())) throw taken();
-    this.spend(`signup|${address}`, 20, 60 * MINUTE, 'Too many new accounts from this connection. Try again in an hour.');
-    const hash = await hashPassword(password);
-    let row;
-    try {
-      row = this.one(
-        'INSERT INTO users (name, name_key, password, created_at) VALUES (?, ?, ?, ?) RETURNING id',
-        name, name.toLowerCase(), hash, Date.now(),
-      );
-    } catch (error) {
-      if (String(error).includes('UNIQUE')) throw taken();
-      throw error;
-    }
-    this.record(() => About.cameFrom(this.sql, row.id, from, new URL(request.url).hostname));
-    return this.openSession(request, { id: row.id, name, avatar: null }, 'signup');
+    if (this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase())) throw nameTaken(name); // before the slow part
+    const user = this.createPlayer(request, { name, hash: await hashPassword(password), from }, address);
+    return this.openSession(request, user, 'signup');
   }
 
+  /** `hash` is '' for someone who only uses Google. `also` runs with the new id, and if it fails there is no new player. */
+  createPlayer(request, { name, hash, from }, address, also = () => {}) {
+    if (this.one('SELECT id FROM users WHERE name_key = ?', name.toLowerCase())) throw nameTaken(name);
+    this.spend(`signup|${address}`, 20, 60 * MINUTE, 'Too many new accounts from this connection. Try again in an hour.');
+    const id = this.ctx.storage.transactionSync(() => {
+      const row = this.one('INSERT INTO users (name, name_key, password, created_at) VALUES (?, ?, ?, ?) RETURNING id', name, name.toLowerCase(), hash, Date.now());
+      also(row.id);
+      return row.id;
+    });
+    this.record(() => About.cameFrom(this.sql, id, from, new URL(request.url).hostname));
+    return { id, name, avatar: null };
+  }
+
+  async signIn(request, body, address) { return this.openSession(request, await this.checkSignIn(request, body, address), 'signin'); }
+
   /** A wrong name and a wrong password get the same answer. Tries are limited by name and by connection, and by name from everywhere. */
-  async signIn(request, { name, password }, address) {
+  async checkSignIn(request, { name, password }, address) {
     if (typeof name !== 'string' || typeof password !== 'string' || password.length > 200) {
       throw new Problem('Enter your username and password.');
     }
@@ -212,28 +219,29 @@ export class Hub extends DurableObject {
     this.spend(`signin|${address}`, 100, 15 * MINUTE, tooMany);
     this.spend(`signin||${name.toLowerCase().slice(0, 32)}`, 100, 60 * MINUTE, 'Too many tries. Wait an hour and try again.');
     const user = this.one('SELECT id, name, avatar, password FROM users WHERE name_key = ?', name.toLowerCase());
-    if (!user || !(await passwordMatches(password, user.password))) {
+    if (!user?.password || !(await passwordMatches(password, user.password))) {
       // Only for real accounts: people sometimes type their password in the wrong box
       if (user) this.record(() => Activity.note(this.sql, 'signin-failed', user.id, null, visitorFrom(request), Date.now()));
       throw new Problem('That username and password do not match.', 401);
     }
     this.sql.exec('DELETE FROM throttle WHERE key = ?', key);
-    return this.openSession(request, user, 'signin');
+    return user;
   }
 
   /** Someone sent here by the old address. If they are already signed in here, that stays as it is. */
   async arrive(request, url, user) {
     const id = await Move.arrive(url.searchParams.get('code'), Date.now());
     const player = !user && id && this.one('SELECT id, name, avatar FROM users WHERE id = ?', Number(id));
-    const signedIn = player && await this.openSession(request, player, 'signin');
+    const signedIn = player && await this.openSession(request, player, 'signin', false);
     return Move.goTo(Move.pageOf(url.searchParams.get('to')), signedIn ? { 'Set-Cookie': signedIn.headers.get('Set-Cookie') } : {});
   }
 
-  async openSession(request, { id: userId, name, avatar }, how) {
+  /** `proved` is whether they have just shown who they are, which some changes to an account need. */
+  async openSession(request, { id: userId, name, avatar }, how, proved = true) {
     const token = newToken();
     const session = await digest(token);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?', userId, Date.now());
-    this.sql.exec('INSERT INTO sessions VALUES (?, ?, ?)', session, userId, Date.now() + SESSION_MS);
+    this.sql.exec('INSERT INTO sessions (token, user_id, expires_at, proved_at) VALUES (?, ?, ?, ?)', session, userId, Date.now() + SESSION_MS, proved ? Date.now() : 0);
     this.record(() => {
       const visitor = visitorFrom(request);
       Activity.note(this.sql, how, userId, Activity.seen(this.sql, session, userId, visitor, Date.now()), visitor, Date.now());
@@ -266,6 +274,7 @@ export class Hub extends DurableObject {
 
   /** Once a day, delete activity that is too old to keep. */
   async alarm() {
+    Tickets.forget(this.sql, Date.now());
     const left = [Activity, AdminAuth].map((part) => part.forget(this.sql, Date.now()));
     this.willTidy = left.includes(true);
     if (this.willTidy) await this.ctx.storage.setAlarm(Date.now() + DAY);
@@ -798,6 +807,8 @@ export class Hub extends DurableObject {
   all(query, ...args) { return this.sql.exec(query, ...args).toArray(); }
   one(query, ...args) { return this.all(query, ...args)[0] ?? null; }
 }
+
+const nameTaken = (name) => new Problem(`The username ${name} is taken. Try another.`, 409);
 
 function send(socket, message) {
   try { socket.send(JSON.stringify(message)); } catch { /* it closed a moment ago */ }

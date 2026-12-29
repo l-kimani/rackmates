@@ -115,12 +115,19 @@ in, 4404 no such game or you can't join it.
 
 ### Requests, `/api/...`
 
-Bodies and answers are JSON. Problems come back as `{ error }`, in words that can be shown to the player.
+Bodies and answers are JSON. Problems come back as `{ error }`, in words that can be shown to the player,
+with `prove: true` if they have to show it's them first.
 
 | Anyone | |
 |---|---|
 | `POST signup`, `POST signin` `{ name, password }`, `POST signout` | Accounts. `signup` also takes `from`: `invite`, or the name of the site that linked here |
-| `GET me` | Who is signed in, or null |
+| `GET me` | Who is signed in, or null, and whether Google and email are set up |
+| `POST google/start` `{ why, to, from }` | The address at Google to open. `why` is `signin`, `link` or `prove` |
+| `GET google/return` | Where Google sends the browser back to |
+| `POST google/finish` `{ name, password, have }` | Someone new from Google picks a username, or gives the password of the account they `have` |
+| `POST forgot` `{ who }` | Email a reset link. The answer is the same whether or not there is such an account |
+| `POST reset-check` `{ code }`, `POST reset` `{ code, password }` | Whose reset link this is, and use it |
+| `POST email-confirm` `{ code }` | Confirm an address from the link sent to it |
 | `GET move?to=` | On the old address only: go to a page on the new one |
 | `GET arrive?code=&to=` | On the new address only: swap the old address's code for a sign-in, and go to the page |
 | `GET leaderboard?period=week` | `week`, `month`, or leave it out for all time |
@@ -133,6 +140,9 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `POST games` `{ pace, computer }` | Start a private game, or one against a computer if `computer` is a level |
 | `POST favourite`, `POST block` `{ name, on }` | Add or remove |
 | `POST avatar` `{ avatar }` | For example `indigo-star`, or null for the default |
+| `GET account` | How you can sign in: password, Google, email |
+| `POST prove` `{ password }` | Show it's still you |
+| `POST password` `{ password }`, `POST email` `{ email }`, `POST google/unlink` | Change how you sign in. An empty `email` removes it. These need a recent sign-in or `prove` |
 | `GET push-key`, `POST push` `{ endpoint, on }`, `GET turns` | Turn alerts |
 
 | Signing in to the admin pages | |
@@ -171,6 +181,8 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 | `admin_passkeys`, `admin_sessions` | Passkey that can open the admin pages, and browser signed in with one |
 | `admin_challenges`, `admin_codes` | Random value waiting to be signed, and digest of a used setup code |
 | `admin_log` | Admin sign-in, sign-out, refused try, or passkey added or removed |
+| `ways_in` | Player who has linked Google or confirmed an email: Google's number for their account, and the address |
+| `tickets` | Link in an email, or trip to Google, that is still open. Holds a digest of its code, never the code itself |
 | `throttle` | Limit being counted, such as sign-in tries |
 
 **A Room** stores its game object. It deletes itself 30 days after the game ends, or if the game never starts, after a day
@@ -178,10 +190,35 @@ Bodies and answers are JSON. Problems come back as `{ error }`, in words that ca
 
 **The `WORDS` store** holds `refused:word` entries for 120 days, and `added:word` entries until they are removed.
 
-Passwords are stored as salted PBKDF2 hashes. Sign-ins last 90 days. `devices`, `activity`, `screen_time`,
+Passwords are stored as salted PBKDF2 hashes, or as nothing for someone who only uses Google. Sign-ins last 90 days. `devices`, `activity`, `screen_time`,
 `page_time` and `admin_log` are deleted after 90 days. `about` is kept as long as the account.
 
 The privacy page, `privacyView()` in `public/js/app.js`, tells players all this. Change it whenever you change what is kept.
+
+## Google sign-in and forgotten passwords
+
+`src/accounts.js` holds the rules, `src/google.js` talks to Google, `src/email.js` sends emails through Resend, and
+`public/js/account.js` draws the screens. Each part stays hidden until its keys are set.
+
+- **Google.** The browser goes to Google and comes back with a code, which the Hub swaps for the number Google uses for that
+  person. Only the number is kept. A cookie ties each trip to one browser. Nothing from Google is loaded into our pages.
+- **The first time** someone uses Google they pick a username, or give their password once to link the account they have.
+- **An email address** counts only once its link has been used, so nobody can add someone else's.
+- **A reset link** works once, for an hour, and signs out every other device. Its code comes after a `#` in the address, which
+  browsers don't send to servers, so it doesn't end up in any log.
+- **Changing how you sign in** needs a sign-in, or your password again, in the last 15 minutes. The player is told by email.
+- **Emails are limited** to 100 a day in all, as Resend's free plan is, with some set aside for resets. See `spend()` calls in `src/accounts.js`.
+
+### Setting up Google and email
+
+1. **Google.** At https://console.cloud.google.com make a project, open Google Auth Platform and fill in the app's name. Choose
+   External and publish the app. The support email you pick is shown to players. Under Clients, create a Web application with
+   the redirect address `https://YOUR-SITE/api/google/return`. Then run `npx wrangler secret put GOOGLE_CLIENT_ID` and
+   `npx wrangler secret put GOOGLE_CLIENT_SECRET`, and paste each value when asked.
+2. **Resend.** At https://resend.com add your domain and create the DNS records it lists. Make an API key that can only send,
+   and run `npx wrangler secret put RESEND_API_KEY`. Set `MAIL_FROM` in `wrangler.jsonc` to an address on that domain.
+
+To try both on your own computer without any accounts, run `npm run dev:stand-ins` and then `npm run test:e2e:accounts`.
 
 ## The admin pages
 
@@ -223,7 +260,7 @@ Every public site is visited by programs looking for mistakes to use. This is wh
   `wrangler.jsonc`, checked in `src/worker.js` before the Hub is involved). Cloudflare counts this in each of its locations,
   so it is a brake on floods and not an exact count. Pages, scripts and styles don't count.
 - **Sign-in tries are limited** to 10 for one name from one connection in 15 minutes, 100 from one connection in 15 minutes,
-  and 100 for one name from everywhere in an hour. New accounts are limited to 20 an hour from one connection.
+  and 100 for one name from everywhere in an hour. New accounts are limited to 20 an hour from one connection, and reset requests to 10.
 - **Security headers** come from `public/_headers` for pages and files, and from `src/worker.js` for everything else.
 - **A connection** is one IPv4 address, or one block of IPv6 addresses (`networkOf()` in `src/visitor.js`).
 

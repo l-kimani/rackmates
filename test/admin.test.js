@@ -21,7 +21,7 @@ function open() {
     'INSERT INTO users (name, name_key, password, created_at) VALUES (?, ?, ?, ?)', name, name.toLowerCase(), 'secret-hash', NOW - (k * 10 + 1) * DAY));
   return sql;
 }
-const signIn = (sql, session, id) => sql.exec('INSERT INTO sessions VALUES (?, ?, ?)', session, id, NOW + DAY);
+const signIn = (sql, session, id) => sql.exec('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)', session, id, NOW + DAY);
 const rows = (sql, query) => sql.exec(query).toArray().map((r) => ({ ...r }));
 
 test('browsers and devices are recognised', () => {

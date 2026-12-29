@@ -170,6 +170,15 @@ export const MIGRATIONS = [
 
   // 10. Players are no longer asked their age group and gender, so any answers go too
   (sql) => sql.exec('ALTER TABLE about DROP COLUMN age; ALTER TABLE about DROP COLUMN gender; ALTER TABLE about DROP COLUMN asked_at;'),
+
+  // 11. Google sign-in, an email address for resetting a password, and when each browser last proved who it is
+  (sql) => sql.exec(`
+    ALTER TABLE sessions ADD COLUMN proved_at INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE ways_in (user_id INTEGER PRIMARY KEY, google TEXT UNIQUE, email TEXT);
+    CREATE INDEX ways_in_by_email ON ways_in (email);
+    CREATE TABLE tickets (digest TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id INTEGER, data TEXT, expires_at INTEGER NOT NULL) WITHOUT ROWID;
+    CREATE INDEX tickets_by_user ON tickets (user_id);
+  `),
 ];
 
 /** Bring a database up to date and return its new version. */

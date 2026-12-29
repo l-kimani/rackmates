@@ -5,6 +5,7 @@
 // Screens are functions that fill <main>. See docs/how-it-works.md for how they are kept up to date.
 import { BADGES } from '../shared/badges.js';
 import { CUSTOM, KEEP_ACTIVITY_DAYS, LEVEL_NAMES, MOVED, PACES, clockFor, customPace } from '../shared/options.js';
+import { accountCard, confirmView, finishView, forgotView, googleButton, resetView, showNote } from './account.js';
 import { alertState, turnOffAlerts, turnOnAlerts } from './alerts.js';
 import { avatar, chooseAvatar } from './avatar.js';
 import { ratingChart } from './chart.js';
@@ -24,7 +25,8 @@ const app = {
   favourites: new Map(), // lower-case name -> { name, online }
   blocked: new Set(), // lower-case names
   queue: null, // { size, waiting, since } while looking for players
-  go, toast, setFavourite, inviteTo, newGame, playComputer, starButton, alertButton, headerButton,
+  offers: { google: false, email: false }, // ways to sign in that this copy of Rackmates has been set up for
+  go, signedIn, toast, setFavourite, inviteTo, newGame, playComputer, starButton, alertButton, headerButton,
 };
 let leaveView = null; // cleans up the current screen
 let refresh = null; // redraws the current screen when favourites or the queue change
@@ -62,6 +64,10 @@ function route() {
 
   if (path === '/leaderboard') leaderboardView();
   else if (path === '/privacy') privacyView();
+  else if (path === '/finish') finishView(main, app);
+  else if (path === '/forgot') forgotView(main, app);
+  else if (path === '/reset') resetView(main, app);
+  else if (path === '/confirm') confirmView(main);
   else if (player) playerView(player[1]);
   else if (admin) openAdmin(admin[2], !!admin[1]);
   else if (!app.user) authView(game?.[1].toUpperCase());
@@ -113,7 +119,9 @@ function headerButton(button) { header.querySelector('nav').prepend(button); }
 // ---------------------------------------------------------------- signing in
 
 /** The name of the site that had the link to Rackmates, if there was one. Not the page: only its name. */
-const foundOn = (() => { try { return new URL(document.referrer).hostname; } catch { return null; } })();
+const foundOn = (() => {
+  try { const { hostname } = new URL(document.referrer); return hostname === 'accounts.google.com' ? null : hostname; } catch { return null; }
+})(); // coming back from signing in with Google doesn't count
 
 /** Sign up or sign in. Opening a game link while signed out comes here first, then carries on to the game. */
 function authView(gameCode) {
@@ -127,15 +135,20 @@ function authView(gameCode) {
     const password = h('input', {
       name: 'password', type: 'password', autocomplete: creating ? 'new-password' : 'current-password', maxlength: 200, required: true,
     });
+    const email = creating && app.offers.email && h('input', { name: 'email', type: 'email', autocomplete: 'email', maxlength: 254, value: keep.email ?? '' });
     const button = h('button.primary.big', { type: 'submit' }, creating ? 'Create account' : 'Sign in');
+    const from = gameCode ? 'invite' : foundOn;
     const submit = async (event) => {
       event.preventDefault();
       button.disabled = true;
       problem.textContent = '';
       try {
-        const { user } = await api(mode, { name: name.value.trim(), password: password.value, ...(creating && { from: gameCode ? 'invite' : foundOn }) });
+        const { user } = await api(mode, { name: name.value.trim(), password: password.value, ...(creating && { from }) });
         signedIn(user);
         route();
+        if (email?.value) {
+          api('email', { email: email.value }).then(() => toast('Check your email for a link to confirm your address.', { ms: 7000 }), (error) => toast(error.message));
+        }
       } catch (error) {
         problem.textContent = error.message;
         button.disabled = false;
@@ -150,12 +163,15 @@ function authView(gameCode) {
         sampleBoard()),
       h('form.card', { onsubmit: submit },
         h('h2', creating ? 'Pick a username' : 'Welcome back'),
+        app.offers.google && [googleButton({ from }), h('p.or', 'or')],
         h('label', 'Username', name, creating && h('small', '3 to 16 letters, numbers or underscores. It’s yours alone.')),
-        h('label', 'Password', password, creating && h('small', 'At least 8 characters. We can’t reset it yet, so save it somewhere safe.')),
+        h('label', 'Password', password, creating && h('small', app.offers.email ? 'At least 8 characters.' : 'At least 8 characters. We can’t reset it yet, so save it somewhere safe.')),
+        email && h('label', 'Email (optional)', email, h('small', 'So you can reset your password if you forget it.')),
+        !creating && app.offers.email && h('p.switch', link('/forgot', 'Forgot your password?')),
         problem,
         button,
         h('p.switch', creating ? 'Already have an account? ' : 'New here? ',
-          h('button.link', { type: 'button', onclick: () => { mode = creating ? 'signin' : 'signup'; draw({ name: name.value }); } },
+          h('button.link', { type: 'button', onclick: () => { mode = creating ? 'signin' : 'signup'; draw({ name: name.value, email: email?.value }); } },
             creating ? 'Sign in' : 'Create an account')),
         h('p.muted', 'Rackmates notes when and where you visit from. ', link('/privacy', 'What we keep'))),
     ));
@@ -635,6 +651,7 @@ async function playerView(name) {
           h('p.muted', 'Who finished higher in the rated games they shared.')),
         h('section.card', h('h2', 'Recent games'), recentGames(recent, 'No finished games yet.'),
           app.user ? '' : h('p', link('/', 'Sign up or sign in'), ' to play and save your favourites.')),
+        player.you && accountCard(),
         player.you && blocked.length > 0 && h('section.card', h('h2', 'Blocked players'),
           h('ul.people', blocked.map((b) => h('li', link(`/player/${b}`, b), h('span.grow'),
             h('button.small', { type: 'button', onclick: () => block(b, false) }, 'Unblock'))))),
@@ -713,6 +730,9 @@ function privacyView() {
     part('Kept to make the site work',
       'One cookie, which keeps you signed in for up to 90 days. There are no tracking cookies. The people who run Rackmates have one more, for their own sign-in.',
       'Your password, scrambled so that nobody can read it.',
+      'If you sign in with Google, the number Google uses for your account, so that we know it’s you next time. Google also tells us your email address when you sign in, but we don’t keep it. Google learns that you use Rackmates.',
+      'Your email address, if you add one. It’s used only to reset your password and to tell you about changes to your account. You can remove it from your profile at any time. The emails are sent for us by a company called Resend.',
+      'A second cookie for up to 15 minutes while you sign in with Google.',
       'An address for sending turn alerts to your device, if you turn them on.',
       'The moves in each game, deleted 30 days after it ends. Your scores and results stay with your account.',
       'Words the game refused, kept for 120 days without your name, so that missing words can be added.'),
@@ -734,7 +754,9 @@ try {
     location.replace(`/api/move?${new URLSearchParams({ to: location.pathname + location.search })}`);
     await new Promise(() => {}); // leaving, so don't start the game here
   }
-  const { user } = await api('me');
+  const { user, offers } = await api('me');
+  app.offers = offers;
+  showNote();
   if (user) signedIn(user);
   trackScreenTime((time) => app.hub?.send({ type: 'screen', ...time }), pageNow);
   route();

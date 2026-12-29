@@ -7,7 +7,7 @@ import { KEEP_ACTIVITY_DAYS } from '../public/shared/options.js';
 import * as About from '../src/about.js';
 import { HOUR, forget, note, watched } from '../src/activity.js';
 import { habits, insights } from '../src/insights.js';
-import { migrate } from '../src/migrations.js';
+import { MIGRATIONS } from '../src/migrations.js';
 import { openDatabase } from './database.mjs';
 
 const MINUTE = 60_000;
@@ -92,7 +92,7 @@ test('answers about age and gender are gone, and how people found us stays', () 
   sql.exec('DROP TABLE about');
   sql.exec('CREATE TABLE about (user_id INTEGER PRIMARY KEY, came_from TEXT, age TEXT, gender TEXT, asked_at INTEGER)');
   sql.exec('INSERT INTO about VALUES (?, ?, ?, ?, ?)', 1, 'invite', '25-34', 'woman', NOW);
-  migrate(sql, 9);
+  MIGRATIONS[9](sql);
   assert.deepEqual(rows(sql, 'SELECT * FROM about'), [{ user_id: 1, came_from: 'invite' }]);
   assert.equal(habits(sql, 1, when).cameFrom, 'invite');
 });

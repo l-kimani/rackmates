@@ -207,6 +207,14 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; min-height: 32p
 .welcome form { padding: 28px; gap: 18px; }
 .welcome form > button { justify-self: stretch; }
 .problem:empty { display: none; }
+.narrow { max-width: 440px; width: 100%; margin: 24px auto; } .narrow h1 { font-size: 26px; } .center { text-align: center; }
+dialog .narrow { margin: 0; padding: 0; background: none; max-width: none; } .card.narrow > button { justify-self: stretch; }
+/* Colours from https://developers.google.com/identity/branding-guidelines */
+button.google { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; background: #fff; color: #1f1f1f; border-color: #747775; font-size: 15px; white-space: nowrap; }
+@media (prefers-color-scheme: dark) { button.google { background: #131314; color: #e3e3e3; border-color: #8e918f; } }
+p.or { display: flex; align-items: center; gap: 12px; color: var(--muted); } p.or::before, p.or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+div.or { display: grid; gap: 12px; text-align: center; }
+.ways { list-style: none; margin: 0; padding: 0; } .ways li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .ways li > .grow { min-width: 0; }
 
 /* Home */
 .home { display: grid; grid-template-columns: 1.1fr 1fr; grid-template-areas: "now playing" "now mates" "rest mates"; grid-template-rows: auto auto 1fr; gap: 18px; padding-top: 12px; align-items: start; }

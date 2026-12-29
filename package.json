@@ -7,8 +7,10 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
+    "dev:stand-ins": "wrangler dev --port 8787 --var STAND_INS:http://localhost:8799 --var GOOGLE_CLIENT_ID:test-only --var GOOGLE_CLIENT_SECRET:test-only --var RESEND_API_KEY:test-only",
     "test": "node --test test/*.test.js",
     "test:e2e": "node test/e2e.mjs",
+    "test:e2e:accounts": "node test/e2e-accounts.mjs",
     "deploy": "wrangler deploy",
     "deploy:live": "wrangler deploy --domain playrackmates.com && wrangler deploy --config www/wrangler.jsonc",
     "words": "node scripts/build-dictionary.mjs",

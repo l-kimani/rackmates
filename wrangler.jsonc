@@ -18,5 +18,8 @@
   "kv_namespaces": [{ "binding": "WORDS", "id": "695bb0ae0314454dbf68e73d0770fc0f" }],
   // Requests each address may make to /api and /ws in a minute, counted by each Cloudflare location. Plenty for people sharing one.
   "ratelimits": [{ "name": "REQUESTS", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } }],
+  // Who emails come from. They need the RESEND_API_KEY secret, and Google sign-in needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
+  // Without them the site works and doesn't offer either. See "Setting up Google and email" in docs/how-it-works.md.
+  "vars": { "MAIL_FROM": "Rackmates <noreply@playrackmates.com>" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub", "Room"] }]
 }
